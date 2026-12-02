@@ -10,7 +10,7 @@ from ai.agents.feedback.agent import FeedbackAgent
 from ai.agents.implementor.compiler import ImplementorCompiler
 from ai.contracts.schemas import ActionDecision, ExecutionResult, TargetSpec
 from ai.orchestration.langgraph_flow import build_phase1_graph
-from ai.knowledgebase.retriever import RetrievedDocumentation
+from ai.rag_pipeline.retriever import RetrievedDocumentation
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = "http://example.com/page?id=1"
@@ -327,7 +327,7 @@ def test_current_cookie_is_injected_and_actual_executed_request_is_returned(tmp_
 
 
 def test_missing_documentation_is_not_successful_retrieval():
-    from ai.knowledgebase.retriever import ToolRetriever
+    from ai.rag_pipeline.retriever import ToolRetriever
     with pytest.raises(RuntimeError, match="not initialized"):
         ToolRetriever(SimpleNamespace(is_ready=False)).retrieve("tool docs")
     retriever = ToolRetriever(SimpleNamespace(is_ready=True, search=lambda *a, **k: [], _documents=[]))

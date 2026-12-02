@@ -9,6 +9,7 @@ certifi==2026.1.4
 charset-normalizer==3.4.4
 dataclasses-json==0.6.7
 faiss-cpu==1.13.2
+psycopg[binary]==3.2.13
 frozenlist==1.8.0
 greenlet==3.3.1
 h11==0.16.0

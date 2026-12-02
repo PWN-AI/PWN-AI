@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, List
 
-from ai.knowledgebase.retriever import RetrievedDocumentation, ToolRetriever
+from ai.rag_pipeline.retriever import RetrievedDocumentation, ToolRetriever
 
 
 @dataclass
@@ -18,7 +18,8 @@ class ReActStep:
     observation: str = ""
 
 
-RETRIEVAL_ACTIONS = {"retrieve_tool_info", "retrieve_args", "retrieve_all_tool_docs"}
+RETRIEVAL_ACTIONS = {"retrieve_tool_info", "retrieve_args", "retrieve_all_tool_docs",
+                     "retrieve_knowledge", "retrieve_exact"}
 
 
 def _extract_message_text(content: Any) -> str:
@@ -71,5 +72,11 @@ def _execute_retrieval(step: ReActStep, retriever: ToolRetriever, label: str) ->
         tool_name = step.action_input.strip()
         print(f"[{label}] Retrieving all docs for: {tool_name}")
         return retriever.retrieve_all_for_tool_result(tool_name)
+
+    elif step.action == "retrieve_knowledge":
+        return retriever.retrieve_knowledge_result(step.action_input)
+
+    elif step.action == "retrieve_exact":
+        return retriever.retrieve_knowledge_result(step.action_input, exact_only=True)
 
     raise ValueError("Unsupported retrieval action.")

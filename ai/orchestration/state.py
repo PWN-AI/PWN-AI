@@ -11,6 +11,7 @@ class SessionState(TypedDict, total=False):
     target: Dict[str, Any]
     operator_context: Dict[str, Any]
     output_dir: str
+    knowledgebase_context: str
 
     max_tasks: int
     max_replans: int

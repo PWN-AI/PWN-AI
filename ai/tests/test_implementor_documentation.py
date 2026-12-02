@@ -10,7 +10,7 @@ import pytest
 from ai.agents.head.planner import ObservationHandoff
 from ai.agents.implementor.compiler import ImplementorCompiler
 from ai.contracts.schemas import TargetSpec, ToolName, ToolRequest
-from ai.knowledgebase.retriever import ToolRetriever
+from ai.rag_pipeline.retriever import ToolRetriever
 from ai.tests.test_planner_adaptive import (
     HeadLLM, LLM, final, observation, returned, run_graph,
 )

@@ -5,6 +5,11 @@ import pytest
 from ai.llm.ollama_client import resolve_model_connection, resolve_ollama_connection
 
 
+@pytest.fixture(autouse=True)
+def _clear_local_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PWN_AI_OLLAMA_URL", raising=False)
+
+
 def test_resolve_legacy_ollama_base_url() -> None:
     cfg = {
         "ollama": {
@@ -15,6 +20,12 @@ def test_resolve_legacy_ollama_base_url() -> None:
     assert conn["provider"] == "local"
     assert conn["base_url"] == "http://localhost:11434"
     assert conn["headers"] == {}
+
+
+def test_local_ollama_url_can_be_overridden(monkeypatch):
+    monkeypatch.setenv("PWN_AI_OLLAMA_URL", "http://127.0.0.1:11435")
+    cfg = {"ollama": {"providers": {"local": {"base_url": "http://localhost:11434"}}}}
+    assert resolve_ollama_connection(cfg, provider="local")["base_url"] == "http://127.0.0.1:11435"
 
 
 def test_resolve_cloud_from_env_api_key(monkeypatch: pytest.MonkeyPatch) -> None:

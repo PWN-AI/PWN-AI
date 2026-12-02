@@ -28,8 +28,20 @@ BEGIN
         RAISE EXCEPTION 'CWE entry count does not match the source import';
     END IF;
     IF (SELECT count(*) FROM kb.documents) <>
-       (SELECT count(*) FROM kb.cves) + (SELECT count(*) FROM kb.cwe_entries) THEN
+       (SELECT count(*) FROM kb.cves) + (SELECT count(*) FROM kb.cwe_entries) +
+       (SELECT count(*) FROM kb.tool_documents) +
+       (SELECT count(*) FROM kb.runtime_documents) THEN
         RAISE EXCEPTION 'Canonical source-document count mismatch';
+    END IF;
+    IF (SELECT count(*) FROM kb.tool_documents) <>
+       (SELECT record_count FROM kb.source_imports WHERE source_key = 'tool-docs-v1') THEN
+        RAISE EXCEPTION 'Tool-document import count mismatch';
+    END IF;
+    IF (SELECT count(*) FROM kb.documents) <>
+       (SELECT document_count FROM kb.bm25_corpus WHERE corpus_key = 'all') OR
+       (SELECT count(*) FROM kb.bm25_counted_documents) <>
+       (SELECT count(*) FROM kb.documents) THEN
+        RAISE EXCEPTION 'BM25 statistics are stale';
     END IF;
     IF (SELECT count(*) FROM kb.cve_cwes) <>
        (SELECT sum((details->>'weakness_links')::integer) FROM kb.source_imports
@@ -89,6 +101,7 @@ ROLLBACK;
 SELECT cve_year, count(*) AS cves FROM kb.cves GROUP BY cve_year ORDER BY cve_year;
 SELECT kind, count(*) AS entries FROM kb.cwe_entries GROUP BY kind ORDER BY kind;
 SELECT source_kind, count(*) AS documents FROM kb.documents GROUP BY source_kind;
+SELECT tool_name, count(*) AS documents FROM kb.tool_documents GROUP BY tool_name ORDER BY tool_name;
 SELECT cve_id, vuln_status, left(description_en, 120) AS description
 FROM kb.cves WHERE cve_id = 'CVE-2021-44228';
 SELECT cwe_id, name, status FROM kb.cwe_entries WHERE cwe_id = 79;

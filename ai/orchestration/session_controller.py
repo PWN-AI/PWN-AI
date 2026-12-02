@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import uuid
 from pathlib import Path
 from typing import Any, Dict
@@ -16,8 +17,9 @@ from ai.execution.run_manager import RunManager
 from ai.llm.ollama_client import build_feedback_client, build_ollama_clients, resolve_model_config, resolve_model_connection
 from ai.orchestration.langgraph_flow import build_phase1_graph
 from ai.orchestration.state import SessionState
-from ai.knowledgebase.ingest import ensure_index_ready
-from ai.knowledgebase.retriever import ToolRetriever
+from ai.rag_pipeline.repository import KnowledgeRepository, scope_from_target
+from ai.rag_pipeline.retriever import ToolRetriever
+from ai.rag_pipeline.semantic import FaissProjection, OllamaEmbedder
 from ai.reporting.report_generator import ReportGenerator
 from ai.safety.action_filter import ActionFilter
 
@@ -98,30 +100,31 @@ def run_session(args: argparse.Namespace) -> SessionState:
     rag_cfg = cfg.get("rag", {})
     rag_enabled = bool(rag_cfg.get("enabled", True))
     retriever = None
+    knowledge_repo = None
+    target_payload = _build_target(args)
 
     if rag_enabled:
         embed_conn = resolve_model_connection(cfg, "embedding")
-        ollama_base_url = embed_conn["base_url"]
+        ollama_base_url = os.environ.get("PWN_AI_EMBED_URL", embed_conn["base_url"])
         ollama_headers = embed_conn.get("headers", {})
         embedding_model = cfg.get("models", {}).get("embedding", {}).get("model", "nomic-embed-text")
-        persist_dir = project_root / rag_cfg.get("persist_dir", "ai/knowledgebase/index")
         print(
             f"[RAG] embedding provider: {embed_conn['provider']} | "
             f"base_url: {ollama_base_url} | model: {embedding_model}"
         )
 
         try:
-            store = ensure_index_ready(
-                persist_dir=persist_dir,
-                ollama_base_url=ollama_base_url,
-                embedding_model=embedding_model,
-                ollama_headers=ollama_headers,
-            )
-            retriever = ToolRetriever(store)
-            print(f"[RAG] Tool knowledge base initialized ({store._index.ntotal} vectors).")
+            knowledge_repo = KnowledgeRepository()
+            count = knowledge_repo.require_ready()
+            embedder = OllamaEmbedder(embedding_model, ollama_base_url, ollama_headers)
+            projection = FaissProjection(knowledge_repo, embedding_model, embedder)
+            retriever = ToolRetriever(knowledge_repo, projection,
+                                      target_scope=scope_from_target(target_payload))
+            print(f"[RAG] PostgreSQL ready ({count} tool docs, {projection.count} FAISS vectors in memory).")
         except Exception as exc:
-            print(f"[RAG] WARNING: Failed to initialize RAG: {exc}")
-            raise RuntimeError("Implementor cannot run without RAG documentation.") from exc
+            if knowledge_repo is not None:
+                knowledge_repo.close()
+            raise RuntimeError(f"Implementor cannot run without PostgreSQL knowledgebase: {exc}") from exc
 
     if retriever is None:
         raise RuntimeError("RAG must be enabled for the observation/action implementor.")
@@ -159,9 +162,11 @@ def run_session(args: argparse.Namespace) -> SessionState:
         run_manager=run_manager,
         analyzer=analyzer,
         reporter=reporter,
+        knowledge_repository=knowledge_repo,
+        knowledge_embedder=embedder,
+        semantic_projection=projection,
     ).compile()
 
-    target_payload = _build_target(args)
     runtime_cfg = cfg.get("runtime", {})
     max_tasks = int(args.max_tasks if args.max_tasks is not None else runtime_cfg.get("max_tasks", 12))
     max_replans = int(args.max_replans if args.max_replans is not None else runtime_cfg.get("max_replans", 8))
@@ -249,10 +254,18 @@ def run_session(args: argparse.Namespace) -> SessionState:
         "objective_timeout_seconds": float(runtime_cfg.get("objective_timeout_seconds", 600)),
         "notes": notes,
     }
-    # Four graph nodes per actual action, plus planning/return/feedback for each objective.
-    limit = 10 + 4 * max_tasks + 5 * (max_replans + 1)
-    final_state = app.invoke(initial_state, config={"recursion_limit": limit})
-    return final_state
+    try:
+        try:
+            initial_state["knowledgebase_context"] = retriever.retrieve_knowledge_result(
+                args.goal, top_k=3).text[:9000]
+        except LookupError:
+            pass
+        # Four graph nodes per actual action, plus planning/return/feedback for each objective.
+        limit = 10 + 4 * max_tasks + 5 * (max_replans + 1)
+        return app.invoke(initial_state, config={"recursion_limit": limit})
+    finally:
+        if knowledge_repo is not None:
+            knowledge_repo.close()
 
 
 def main() -> None:

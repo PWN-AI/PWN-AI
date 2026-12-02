@@ -62,9 +62,15 @@ You can copy `ai/cases.example.json` and edit it for your own testing matrix.
 Model and runtime config:
 - `ai/config/models.local.yaml`
 - Knowledgebase setup and source provenance: `ai/knowledgebase/README.md`
-- PostgreSQL build and later RAG migration plans:
+- PostgreSQL build and RAG migration plans:
   `ai/knowledgebase/KNOWLEDGEBASE_PLAN.md` and
   `ai/knowledgebase/RAG_MIGRATION_PLAN.md`
+
+The runner requires a PostgreSQL knowledgebase connection through
+`PWN_AI_KB_DSN` in the ignored repo-root `.env`. Its FAISS index is rebuilt
+in memory from pgvector rows. `PWN_AI_OLLAMA_URL` and `PWN_AI_EMBED_URL`
+can point the chat and embedding roles at a local Ollama server; exact and BM25 search remain usable while that server is
+offline. Follow the knowledgebase setup instructions before starting a run.
 
 Choose provider per role in config:
 
@@ -194,11 +200,12 @@ validation and the existing action filter. Head objectives and repeated invalid/
 requests consume the finite replan budget; they cannot restart an unlimited recovery loop.
 Budget exhaustion is not reported as goal completion.
 
-All retrieval actions provide document text together with the tool identities from the
-actual returned store records. General searches satisfy the documentation prerequisite
-for every tool present in their results. Queries and text inside documents cannot grant
-eligibility to a tool absent from the returned metadata. The implementor receives the
-runtime-confirmed documented tool identities with each retrieval. Retrieval, validation
+Tool-document retrieval provides text and tool identities from PostgreSQL records.
+General tool searches satisfy the documentation prerequisite for every tool actually
+present in their results. CVE/CWE and prior-scan retrieval grants no tool identity.
+Queries and text inside documents cannot grant eligibility to a tool absent from
+the returned tool metadata. The implementor receives runtime-confirmed documented
+tool identities with each retrieval. Retrieval, validation
 repairs, and the final execution/return decision have separate allowances: at most
 `max_react_iterations_impl + max_validation_retries_impl + 1` model calls per decision.
 Even the last allowed retrieval is followed by an opportunity to submit a request or

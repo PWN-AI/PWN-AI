@@ -93,13 +93,14 @@ def resolve_ollama_connection(cfg: Dict[str, Any], provider: Optional[str] = Non
     if legacy_base_url and not has_profiles and provider == "local":
         return {
             "provider": "local",
-            "base_url": legacy_base_url.rstrip("/"),
+            "base_url": os.getenv("PWN_AI_OLLAMA_URL", legacy_base_url).rstrip("/"),
             "headers": _normalize_headers(ollama_cfg.get("headers", {})),
         }
 
     if provider == "local":
         local_cfg = _get_provider_section(ollama_cfg, "local")
-        base_url = str(local_cfg.get("base_url", legacy_base_url or "http://localhost:11434")).strip()
+        base_url = os.getenv("PWN_AI_OLLAMA_URL", str(
+            local_cfg.get("base_url", legacy_base_url or "http://localhost:11434"))).strip()
         if not base_url:
             base_url = "http://localhost:11434"
         headers = _normalize_headers(local_cfg.get("headers", {}))

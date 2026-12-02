@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 from ai.agents.head.planner import ObservationHandoff
 from ai.contracts.schemas import ToolRequest
 from ai.llm.json_utils import parse_json_object
-from ai.knowledgebase.retriever import ToolRetriever
+from ai.rag_pipeline.retriever import ToolRetriever
 from ai.agents.implementor.contracts import ObjectiveReport
 
 
@@ -87,7 +87,7 @@ class ImplementorCompiler:
                     result = _execute_retrieval(step, self.retriever, "Implementor")
                     if not result.text or not result.text.strip():
                         raise ValueError("RAG returned no documentation.")
-                    if not result.tools:
+                    if step.action in {"retrieve_tool_info", "retrieve_args", "retrieve_all_tool_docs"} and not result.tools:
                         raise ValueError("Retrieved documentation has no tool identity metadata.")
                     event.update(retrieval_observation=result.text, retrieved_tools=list(result.tools))
                     local_state["documented_tools"] = sorted(set(local_state["documented_tools"]) | set(result.tools))

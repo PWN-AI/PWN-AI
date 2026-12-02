@@ -25,7 +25,9 @@ from ai.safety.action_filter import ActionFilter
 
 def build_phase1_graph(*, planner: HeadPlanner, feedback: FeedbackAgent, implementor: ImplementorCompiler,
                        action_filter: ActionFilter, run_manager: RunManager,
-                       analyzer: ResultAnalyzer, reporter: ReportGenerator) -> StateGraph:
+                       analyzer: ResultAnalyzer, reporter: ReportGenerator,
+                       knowledge_repository: Any = None, knowledge_embedder: Any = None,
+                       semantic_projection: Any = None) -> StateGraph:
     graph = StateGraph(SessionState)
 
     def _working_memory(state: SessionState) -> Dict[str, Any]:
@@ -43,6 +45,8 @@ def build_phase1_graph(*, planner: HeadPlanner, feedback: FeedbackAgent, impleme
             remaining_replans=max(0, state.get("max_replans", 8) - state.get("replan_count", 0)),
             remaining_actions=max(0, state.get("max_tasks", 12) - len(state.get("runs", []))))
         memory["objective_feedback"] = deepcopy(state.get("objective_feedback", []))
+        if state.get("knowledgebase_context"):
+            memory["knowledgebase_context"] = state["knowledgebase_context"]
         return memory
 
     def _signature(request: ToolRequest) -> str:
@@ -375,6 +379,14 @@ def build_phase1_graph(*, planner: HeadPlanner, feedback: FeedbackAgent, impleme
         except Exception as exc:
             new_findings = []
             notes.append(f"Result analysis unavailable for {run.task.id}: {exc}")
+        if knowledge_repository is not None and run.status in {"executed", "failed"}:
+            try:
+                from ai.rag_pipeline.capture import record_run
+                record_run(knowledge_repository, state, run, new_findings,
+                           knowledge_embedder, semantic_projection)
+            except Exception as exc:
+                notes.append(f"Knowledgebase capture unavailable for {run.task.id}: {exc}")
+                print(f"[RAG] Knowledgebase capture failed for {run.task.id}: {exc}", flush=True)
         local = deepcopy(state["implementor_state"])
         implementor.record_result(local, run.model_dump(), [item.model_dump() for item in new_findings])
         failures = state.get("consecutive_failures", 0) + 1 if not run.result.success else 0

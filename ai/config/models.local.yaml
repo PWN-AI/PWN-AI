@@ -40,7 +40,7 @@ models:
     num_ctx: 16384 #32768
   embedding:
     provider: "local"
-    model: "nomic-embed-text:latest"
+    model: "nomic-embed-text"
 
 # make the embedding local to save API cost when presenting
 # model: nomic-embed-text:latest
@@ -60,7 +60,8 @@ runtime:
 
 rag:
   enabled: true
-  persist_dir: "ai/knowledgebase/index"
+  # PostgreSQL URL is supplied by PWN_AI_KB_DSN in the local .env file.
+  # FAISS is rebuilt in memory from kb.document_embeddings at startup.
   # Head objective planning/reflection has no retrieval loop.
   # Maximum RAG calls per decision; a final execution/return call is reserved separately.
   max_react_iterations_impl: 3

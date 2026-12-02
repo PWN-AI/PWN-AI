@@ -112,8 +112,8 @@ CREATE TABLE IF NOT EXISTS kb.documents (
 CREATE INDEX IF NOT EXISTS documents_source_idx ON kb.documents (source_kind, source_year, source_id);
 CREATE INDEX IF NOT EXISTS documents_search_idx ON kb.documents USING gin (search_tsv);
 
--- Embeddings are intentionally empty until a model and retriever are selected.
--- A model-specific ANN index can then be built on (embedding::vector(dimensions)).
+-- Migrations register the chosen model; the backfill stores its pgvector rows.
+-- FAISS is reconstructed in memory from these rows by the RAG pipeline.
 CREATE TABLE IF NOT EXISTS kb.embedding_models (
     model_id text PRIMARY KEY,
     dimensions integer NOT NULL CHECK (dimensions BETWEEN 1 AND 16000),

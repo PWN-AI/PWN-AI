@@ -30,8 +30,15 @@ def test_full_controller_executes_two_observed_actions_and_writes_the_report(tmp
     runner = Runner()
     monkeypatch.setattr(controller, "build_feedback_client", lambda cfg: FeedbackLLM())
     monkeypatch.setattr(controller, "build_ollama_clients", lambda path: (HeadProtocolFixture(head), impl, cfg))
-    monkeypatch.setattr(controller, "ensure_index_ready", lambda **kwargs: SimpleNamespace(_index=SimpleNamespace(ntotal=1)))
-    monkeypatch.setattr(controller, "ToolRetriever", lambda store: Retriever())
+    class Repo:
+        def require_ready(self): return 23
+        def close(self): pass
+    class FixtureRetriever(Retriever):
+        def retrieve_knowledge_result(self, *args, **kwargs):
+            raise LookupError("No prior knowledge in fixture")
+    monkeypatch.setattr(controller, "KnowledgeRepository", Repo)
+    monkeypatch.setattr(controller, "FaissProjection", lambda *args: SimpleNamespace(count=1))
+    monkeypatch.setattr(controller, "ToolRetriever", lambda *args, **kwargs: FixtureRetriever())
     monkeypatch.setattr(controller, "RunManager", lambda **kwargs: runner)
     monkeypatch.setattr(controller, "ActionFilter", lambda **kwargs: Approver())
     args = _build_run_args(_build_parser().parse_args([]), {
