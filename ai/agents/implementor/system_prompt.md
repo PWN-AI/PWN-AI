@@ -7,6 +7,10 @@ Observation: a concise assessment based on the supplied evidence or newest actua
 Action: an available action
 Action Input: its input
 
+CVE/CWE records are background references. A shared parameter name or similar
+description does not prove the supplied target is affected. Use actual tool
+results and target-specific evidence for vulnerability claims.
+
 Available actions:
 - retrieve_tool_info: search query for tool documentation.
 - retrieve_args: tool_name: documentation query.

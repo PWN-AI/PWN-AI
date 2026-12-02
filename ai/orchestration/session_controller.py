@@ -19,7 +19,7 @@ from ai.orchestration.langgraph_flow import build_phase1_graph
 from ai.orchestration.state import SessionState
 from ai.rag_pipeline.repository import KnowledgeRepository, scope_from_target
 from ai.rag_pipeline.retriever import ToolRetriever
-from ai.rag_pipeline.semantic import FaissProjection, OllamaEmbedder
+from ai.rag_pipeline.semantic import FaissProjection, OllamaEmbedder, PgvectorProjection
 from ai.reporting.report_generator import ReportGenerator
 from ai.safety.action_filter import ActionFilter
 
@@ -118,10 +118,15 @@ def run_session(args: argparse.Namespace) -> SessionState:
             count = knowledge_repo.require_ready()
             embedder = OllamaEmbedder(embedding_model, ollama_base_url, ollama_headers,
                                       expected_digest=knowledge_repo.model_digest(embedding_model))
-            projection = FaissProjection(knowledge_repo, embedding_model, embedder)
+            try:
+                projection = FaissProjection(knowledge_repo, embedding_model, embedder)
+            except (RuntimeError, MemoryError) as exc:
+                print(f"[RAG] FAISS build unavailable; using pgvector search: {exc}", flush=True)
+                projection = PgvectorProjection(knowledge_repo, embedding_model, embedder)
             retriever = ToolRetriever(knowledge_repo, projection,
                                       target_scope=scope_from_target(target_payload))
-            print(f"[RAG] PostgreSQL ready ({count} tool docs, {projection.count} FAISS vectors in memory).")
+            print(f"[RAG] PostgreSQL ready ({count} tool docs, {projection.count} "
+                  f"{getattr(projection, 'engine', 'faiss')} vectors available).")
         except Exception as exc:
             if knowledge_repo is not None:
                 knowledge_repo.close()

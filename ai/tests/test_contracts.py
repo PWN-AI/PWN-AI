@@ -1,3 +1,5 @@
+import pytest
+
 from ai.contracts.schemas import TargetSpec, TaskSpec, ToolRequest
 
 
@@ -31,6 +33,15 @@ def test_tool_request_validation():
         }
     )
     assert req.tool_name == "nuclei_xss"
+
+
+def test_sqlmap_rejects_list_options_before_adapter_execution():
+    with pytest.raises(ValueError, match="object mapping CLI flags"):
+        ToolRequest.model_validate({
+            "task_id": "task-01", "tool_name": "sql_injection", "action": "scan",
+            "target_mode": "url", "target": {"url": "http://127.0.0.1/item?id=1"},
+            "args": {"options": ["-p", "id"]},
+        })
 
 
 def test_target_spec_requires_one_target():

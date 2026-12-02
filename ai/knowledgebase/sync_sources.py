@@ -289,19 +289,21 @@ def write_manifest(conn: psycopg.Connection, path: Path) -> None:
         """SELECT source_key, source_kind, source_version, source_url,
                   trim(archive_sha256), trim(content_sha256), source_modified,
                   record_count, imported_at, details
-           FROM kb.source_imports ORDER BY source_key"""
+           FROM kb.source_imports
+           WHERE source_kind IN ('nvd_cve', 'mitre_cwe')
+           ORDER BY source_key"""
     ).fetchall()
     sources = [dict(zip(("key", "kind", "version", "url", "archive_sha256", "content_sha256",
                          "source_modified", "record_count", "imported_at", "details"), row))
                for row in rows]
     counts = conn.execute(
         """SELECT (SELECT count(*) FROM kb.cves), (SELECT count(*) FROM kb.cwe_entries),
-                  (SELECT count(*) FROM kb.documents),
-                  (SELECT count(*) FROM kb.document_embeddings),
+                  (SELECT count(*) FROM kb.documents
+                   WHERE source_kind IN ('nvd_cve', 'mitre_cwe')),
                   (SELECT extversion FROM pg_extension WHERE extname = 'vector')"""
     ).fetchone()
     result = {"scope": {"nvd_cve_years": list(YEARS), "mitre_cwe_version": CWE_VERSION},
-              "counts": dict(zip(("cves", "cwe_entries", "documents", "embeddings", "pgvector_version"), counts)),
+              "counts": dict(zip(("cves", "cwe_entries", "public_documents", "pgvector_version"), counts)),
               "sources": sources}
     path.write_text(json.dumps(result, indent=2, default=str) + "\n", encoding="utf-8")
 

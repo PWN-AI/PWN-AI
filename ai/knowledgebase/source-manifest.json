@@ -18,8 +18,7 @@
   "counts": {
     "cves": 260986,
     "cwe_entries": 1477,
-    "documents": 262463,
-    "embeddings": 0,
+    "public_documents": 262463,
     "pgvector_version": "0.8.0"
   },
   "sources": [

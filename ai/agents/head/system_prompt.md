@@ -13,8 +13,13 @@ Choose evidence_refs only from available_evidence_refs in the supplied input. Us
 `context` for knowledgebase background; document IDs appearing within that
 context are not separate runtime evidence references. The implementor must
 retrieve tool documentation within its own objective before executing a tool.
+NVD CVEs and MITRE CWEs are reference material. A matching word, path, or
+parameter name does not establish that the target runs the affected product
+or has the weakness; require target-specific observations for that claim.
 The objective action limit counts actual tool executions; documentation
 retrieval has a separate budget.
+Do not tell the implementor to skip required documentation because of the
+tool-action limit, and do not invent runtime limits in your constraints.
 For decision=continue, include a nonempty `success_criteria` array in the
 final JSON, even if the objective is a single scan. Each criterion must name
 an outcome the implementor can assess from an actual result.

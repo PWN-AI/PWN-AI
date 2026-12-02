@@ -71,6 +71,13 @@ class ToolRequest(BaseModel):
             raise ValueError("target_mode=url requires target.url")
         if self.target_mode == "request_file" and not self.target.request_file:
             raise ValueError("target_mode=request_file requires target.request_file")
+        if self.tool_name == "sql_injection":
+            options = self.args.get("options", {})
+            if not isinstance(options, dict):
+                raise ValueError("sql_injection args.options must be an object mapping CLI flags to values, "
+                                 "for example {\"-p\": \"id\"}; a list is invalid")
+            if any(not isinstance(flag, str) or not flag.startswith("-") for flag in options):
+                raise ValueError("sql_injection args.options keys must be CLI flags such as -p or --risk")
         return self
 
 

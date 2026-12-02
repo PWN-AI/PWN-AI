@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import math
+import time
 from dataclasses import dataclass
 from typing import Any, Optional, Sequence
 
 from ai.rag_pipeline.repository import KnowledgeHit, KnowledgeRepository
-from ai.rag_pipeline.semantic import FaissProjection
+from ai.rag_pipeline.semantic import FaissProjection, PgvectorProjection
 
 
 @dataclass(frozen=True)
@@ -18,22 +19,46 @@ class RetrievedDocumentation:
 
 class ToolRetriever:
     def __init__(self, store: KnowledgeRepository | Any,
-                 semantic: FaissProjection | None = None,
+                 semantic: FaissProjection | PgvectorProjection | None = None,
                  target_scope: str | None = None):
         self.store = store
         self.semantic = semantic
         self.target_scope = target_scope
         self._semantic_warning_emitted = False
 
+    def _record(self, query: str, mode: str, hits: list[KnowledgeHit],
+                source_kinds: Sequence[str], started: float) -> None:
+        if isinstance(self.store, KnowledgeRepository):
+            engine = next(("pgvector" if hit.score_type == "pgvector_cosine" else "faiss"
+                           for hit in hits if hit.score_type in {"pgvector_cosine", "faiss_cosine"}), None)
+            self.store.record_retrieval(
+                query, mode=mode, source_kinds=source_kinds,
+                target_scope=self.target_scope, hits=hits, semantic_engine=engine,
+                latency_ms=(time.perf_counter() - started) * 1000)
+
     def _semantic_search(self, query: str, **kwargs: Any) -> list[KnowledgeHit]:
         if self.semantic is None:
             return []
         try:
             return self.semantic.search(query, **kwargs)
-        except (OSError, ValueError, KeyError, TimeoutError) as exc:
+        except (OSError, ValueError, KeyError, TimeoutError, RuntimeError) as exc:
+            if getattr(self.semantic, "engine", "faiss") == "pgvector":
+                if not self._semantic_warning_emitted:
+                    print(f"[RAG] pgvector retrieval unavailable: {exc}", flush=True)
+                    self._semantic_warning_emitted = True
+                return []
             if not self._semantic_warning_emitted:
-                print(f"[RAG] Semantic retrieval unavailable: {exc}", flush=True)
+                print(f"[RAG] FAISS retrieval unavailable; trying pgvector: {exc}", flush=True)
                 self._semantic_warning_emitted = True
+            if isinstance(self.store, KnowledgeRepository):
+                try:
+                    vector = self.semantic.embedder.embed([query], task="query")[0]
+                    return self.store.vector_search(self.semantic.model_id, vector,
+                                                    target_scope=kwargs.get("target_scope"),
+                                                    source_kinds=kwargs.get("source_kinds"),
+                                                    limit=kwargs.get("top_k", 10))
+                except (OSError, ValueError, KeyError, TimeoutError, RuntimeError) as fallback_exc:
+                    print(f"[RAG] pgvector retrieval unavailable: {fallback_exc}", flush=True)
             return []
 
     def _ensure_ready(self) -> None:
@@ -96,6 +121,7 @@ class ToolRetriever:
 
     def retrieve_result(self, query: str, top_k: int = 4,
                         tool_filter: Optional[str] = None) -> RetrievedDocumentation:
+        started = time.perf_counter()
         self._ensure_ready()
         if not isinstance(self.store, KnowledgeRepository):
             results = self.store.search(query, top_k=top_k, tool_filter=tool_filter)
@@ -114,6 +140,7 @@ class ToolRetriever:
             lexical = self._bm25(query, source_kinds=["tool_doc"], top_k=top_k)
             semantic = self._semantic_search(query, source_kinds=["tool_doc"], top_k=top_k)
             hits = self._merge_hits(exact, lexical, semantic, top_k)
+        self._record(query, "tool", hits, ["tool_doc"], started)
         if not hits:
             raise LookupError(f"No relevant documentation found for: {query}")
         return self._format_tool(hits)
@@ -129,9 +156,11 @@ class ToolRetriever:
         return self.retrieve_for_tool_result(tool_name, query, top_k).text
 
     def retrieve_all_for_tool_result(self, tool_name: str) -> RetrievedDocumentation:
+        started = time.perf_counter()
         self._ensure_ready()
         if isinstance(self.store, KnowledgeRepository):
             hits = self.store.tool_documents(tool_name)
+            self._record(tool_name, "tool_all", hits, ["tool_doc"], started)
             if not hits:
                 raise LookupError(f"No documentation found for tool: {tool_name}")
             parts = [f"=== Complete Documentation for {tool_name} ==="]
@@ -154,6 +183,7 @@ class ToolRetriever:
     def retrieve_knowledge_result(self, query: str, *, top_k: int = 5,
                                   exact_only: bool = False,
                                   source_kinds: Sequence[str] | None = None) -> RetrievedDocumentation:
+        started = time.perf_counter()
         self._ensure_ready()
         if not isinstance(self.store, KnowledgeRepository):
             raise RuntimeError("General knowledge requires a PostgreSQL repository")
@@ -163,9 +193,11 @@ class ToolRetriever:
         semantic = [] if exact_only else self._semantic_search(
             query, top_k=top_k, target_scope=self.target_scope, source_kinds=source_kinds)
         hits = self._merge_hits(exact, lexical, semantic, top_k)
+        self._record(query, "knowledge", hits, source_kinds or (), started)
         if not hits:
             raise LookupError(f"No knowledgebase match for: {query}")
-        parts = [f"=== Knowledgebase Results ({len(hits)}) ==="]
+        parts = [f"=== Knowledgebase Results ({len(hits)}) ===",
+                 "Reference matches are background; target applicability needs observed evidence."]
         for i, hit in enumerate(hits, 1):
             status = hit.metadata.get("status")
             version = hit.metadata.get("version") or ("NVD JSON 2.0" if hit.source_kind == "nvd_cve" else None)

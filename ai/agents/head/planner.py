@@ -83,6 +83,33 @@ class HeadPlanner:
             raise ValueError("ready requires the final JSON after the status line.")
         return assessment, value, final_json
 
+    @staticmethod
+    def _decode_final_json(final_json: str) -> Any:
+        """Accept one final object even if a local model adds prose before it."""
+        fenced = re.fullmatch(r"```(?:json)?\s*\n?(.*?)\n?```", final_json,
+                              re.DOTALL | re.IGNORECASE)
+        if fenced:
+            return json.loads(fenced.group(1))
+        try:
+            return json.loads(final_json)
+        except json.JSONDecodeError:
+            pass
+        # A local model may draft prose after Status: ready, then end with its
+        # actual record. A complete object at the end remains schema-checked.
+        fenced = re.search(r"```(?:json)?\s*\n?(.*?)\n?```\s*\Z", final_json,
+                           re.DOTALL | re.IGNORECASE)
+        if fenced:
+            return json.loads(fenced.group(1))
+        decoder = json.JSONDecoder()
+        for start in re.finditer(r"\{", final_json):
+            try:
+                value, end = decoder.raw_decode(final_json[start.start():])
+            except json.JSONDecodeError:
+                continue
+            if not final_json[start.start() + end:].strip():
+                return value
+        raise ValueError("Status: ready must end with one valid JSON object.")
+
     def _structured(self, phase: str, payload: Dict[str, Any], schema: type[R],
                     validate: Callable[[R], None] | None = None,
                     trace_sink: List[Dict[str, Any]] | None = None) -> R:
@@ -108,8 +135,7 @@ class HeadPlanner:
                 assessment, status, final_json = self._read_assessment(text)
                 event.update(assessment=assessment, status=status)
                 if status == "ready":
-                    fenced = re.fullmatch(r"```(?:json)?\s*\n?(.*?)\n?```", final_json, re.DOTALL | re.IGNORECASE)
-                    record = schema.model_validate(json.loads(fenced.group(1) if fenced else final_json))
+                    record = schema.model_validate(self._decode_final_json(final_json))
                     if validate:
                         validate(record)
                 event["accepted"] = True

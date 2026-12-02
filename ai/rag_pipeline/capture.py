@@ -6,7 +6,7 @@ import json
 from typing import Any, Mapping, Sequence
 
 from ai.rag_pipeline.repository import KnowledgeRepository, scope_from_target
-from ai.rag_pipeline.semantic import FaissProjection, OllamaEmbedder
+from ai.rag_pipeline.semantic import FaissProjection, OllamaEmbedder, PgvectorProjection
 
 
 _REDACT_KEYS = ("password", "passwd", "cookie", "authorization", "api_key", "token", "secret")
@@ -23,7 +23,7 @@ def _without_credentials(value: Any) -> Any:
 
 def record_run(repo: KnowledgeRepository, state: Mapping[str, Any], run: Any,
                findings: Sequence[Any], embedder: OllamaEmbedder | None = None,
-               projection: FaissProjection | None = None) -> None:
+               projection: FaissProjection | PgvectorProjection | None = None) -> None:
     request = run.request
     result = run.result
     session_id = state["session_id"]
@@ -44,7 +44,7 @@ def record_run(repo: KnowledgeRepository, state: Mapping[str, Any], run: Any,
                               title=f"{request.tool_name} {request.action} {task_id}",
                               body=body[:100000], source_ref=source,
                               details={"tool": request.tool_name, "success": result.success})
-    documents.append((document_id, body[:100000]))
+    documents.append((document_id, body[:100000], "scan"))
     for finding in findings:
         detail = finding.model_dump()
         evidence_body = json.dumps(_without_credentials(detail), ensure_ascii=False)
@@ -56,13 +56,13 @@ def record_run(repo: KnowledgeRepository, state: Mapping[str, Any], run: Any,
                                   source_ref=source,
                                   details={"finding_id": finding.finding_id,
                                            "severity": finding.severity})
-        documents.append((document_id, evidence_body))
+        documents.append((document_id, evidence_body, "evidence"))
     if embedder is not None:
         try:
-            vectors = embedder.embed([body[:12000] for _, body in documents])
-            for (document_id, _), vector in zip(documents, vectors):
+            vectors = embedder.embed([body[:12000] for _, body, _ in documents])
+            for (document_id, _, kind), vector in zip(documents, vectors):
                 row_id = repo.upsert_embedding(document_id, embedder.model, vector)
                 if projection is not None:
-                    projection.add_vector(row_id, vector)
+                    projection.add_vector(row_id, vector, source_kind=kind)
         except (OSError, ValueError, KeyError, TimeoutError) as exc:
             print(f"[RAG] Runtime text saved; semantic embedding unavailable: {exc}", flush=True)

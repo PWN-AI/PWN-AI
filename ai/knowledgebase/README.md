@@ -3,7 +3,9 @@
 PostgreSQL is the runner's only source of knowledge. `kb.documents` holds
 canonical text and `kb.document_embeddings` holds pgvector embeddings. FAISS
 is rebuilt in memory from these rows by `ai/rag_pipeline`; no index file is
-loaded or saved.
+loaded or saved. Small source-specific FAISS projections keep tool-doc, CWE,
+and runtime-only searches from scanning the whole CVE corpus. A failed FAISS
+build or query can use exact pgvector cosine search over the same rows.
 
 ## Source scope
 
@@ -19,9 +21,10 @@ feed archives, dumps and model files stay local.
 
 ## Setup
 
-Install PostgreSQL 17 with pgvector and create `pwnai_knowledgebase`. From
-the repository root, run these in order (the Python loader needs the packages
-in `ai/knowledgebase/requirements.txt`):
+Install PostgreSQL 17 with pgvector and create `pwnai_knowledgebase`. Run the
+following from the repository root in a shell on the PostgreSQL host (or WSL
+with the repository mounted), using the database owner for schema and imports.
+The Python loader needs `ai/knowledgebase/requirements.txt`:
 
 ```bash
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/schema.sql
@@ -30,6 +33,7 @@ python ai/knowledgebase/sync_sources.py
 python ai/knowledgebase/migrate_tool_docs.py
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/003_bm25.sql
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/005_embedding_digest.sql
+psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/006_retrieval_observability.sql
 sudo -u postgres psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/004_runtime_grants.sql
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/verify.sql
 ```
@@ -56,6 +60,12 @@ The configured model is `nomic-embed-text` (768 dimensions). Run
 vectors in resumable batches. A fresh import needs vectors for tool documents
 too. Exact and BM25 retrieval cover all imported text before vector backfill
 finishes.
+After the backfill, run `verify_embeddings.sql` with `psql` to require current
+vectors for every NVD, CWE and tool document:
+
+```bash
+psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/verify_embeddings.sql
+```
 The backfill records Ollama's exact model digest and the embedding protocol.
 Nomic RAG vectors use `search_document: ` for stored documents and
 `search_query: ` for queries, as required by the model's
@@ -83,7 +93,11 @@ hosts.
 - `kb.runtime_documents(target_scope,record_kind,observed_at)`: prior scans
   and evidence isolated by target.
 - `kb.document_embeddings(model_id,document_id)`: pgvector with dimension
-  and content-hash guards.
+  and content-hash guards; exact scoped cosine search is the FAISS fallback.
+- `kb.vector_index_builds`: model digest, protocol, source counts and corpus
+  hash for each in-memory FAISS reconstruction.
+- `kb.retrieval_logs`: query hash, mode, scope, returned database IDs and
+  latency. Raw search strings are not duplicated in this audit table.
 
 Official sources: [NVD feeds](https://nvd.nist.gov/vuln/data-feeds),
 [MITRE CWE downloads](https://cwe.mitre.org/data/downloads.html),

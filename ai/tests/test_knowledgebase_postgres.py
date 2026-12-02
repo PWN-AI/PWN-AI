@@ -1,5 +1,7 @@
 """Live PostgreSQL/pgvector checks; skip on machines without the local database."""
 
+import hashlib
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,7 +31,7 @@ def repo():
         yield connection
 
 
-def test_postgres_exact_ids_tool_docs_bm25_and_faiss(repo):
+def test_postgres_exact_ids_tool_docs_bm25_faiss_and_pgvector(repo, monkeypatch):
     assert repo.require_ready() == 23
     assert repo.exact_search("CVE-2021-44228")[0].source_id == "CVE-2021-44228"
     assert repo.exact_search("CWE-79")[0].source_id == "CWE-79"
@@ -49,6 +51,15 @@ def test_postgres_exact_ids_tool_docs_bm25_and_faiss(repo):
     """).fetchone()
     projection = FaissProjection(repo, "nomic-embed-text", None)
     assert projection.count >= 23
+    assert projection.kind_indexes["tool_doc"].ntotal == 23
+    assert projection.kind_indexes["mitre_cwe"].ntotal == 1477
+    build = repo.conn.execute("""
+        SELECT vector_count, source_counts, corpus_sha256 FROM kb.vector_index_builds
+        WHERE model_id = 'nomic-embed-text' ORDER BY build_id DESC LIMIT 1
+    """).fetchone()
+    assert build["vector_count"] == projection.count
+    assert build["source_counts"]["tool_doc"] == 23
+    assert len(build["corpus_sha256"].strip()) == 64
     row = repo.conn.execute("""
         SELECT d.row_id, e.embedding::text FROM kb.document_embeddings e
         JOIN kb.documents d USING(document_id)
@@ -58,6 +69,10 @@ def test_postgres_exact_ids_tool_docs_bm25_and_faiss(repo):
     hits = projection.search_vector(vector, source_kinds=["tool_doc"], top_k=1)
     assert hits[0].document_id == "tool:sql_injection:detection_flags"
     assert hits[0].score > 0.99
+    pg_hits = repo.vector_search("nomic-embed-text", vector,
+                                 source_kinds=["tool_doc"], limit=1)
+    assert pg_hits[0].document_id == hits[0].document_id
+    assert pg_hits[0].score_type == "pgvector_cosine"
     embedder = OllamaEmbedder("nomic-embed-text",
                               os.environ.get("PWN_AI_EMBED_URL", "http://127.0.0.1:11435"),
                               expected_digest=repo.model_digest("nomic-embed-text"))
@@ -65,10 +80,74 @@ def test_postgres_exact_ids_tool_docs_bm25_and_faiss(repo):
     semantic_hits = projection.search("Find SQL injection with sqlmap batch detection flags",
                                       source_kinds=["tool_doc"], top_k=3)
     assert semantic_hits[0].document_id.startswith("tool:sql_injection:")
+    cwe_hits = projection.search("Cross site scripting improper neutralization of input "
+                                 "during web page generation",
+                                 source_kinds=["mitre_cwe"], top_k=3)
+    assert cwe_hits[0].document_id == "CWE-79"
+    fallback = ToolRetriever(repo, projection)
+    monkeypatch.setattr(projection, "search", lambda *args, **kwargs: (_ for _ in ()).throw(
+        RuntimeError("forced FAISS failure")))
+    assert fallback._semantic_search("Find SQL injection with sqlmap batch detection flags",
+                                     source_kinds=["tool_doc"], top_k=3)[0].document_id.startswith(
+                                         "tool:sql_injection:")
+    logged = repo.conn.execute("""
+        SELECT query_length, retrieval_mode, result_document_ids FROM kb.retrieval_logs
+        WHERE query_sha256 = %s ORDER BY retrieval_id DESC LIMIT 1
+    """, (hashlib.sha256(b"nuclei_xss").hexdigest(),)).fetchone()
+    assert logged["query_length"] == len("nuclei_xss")
+    assert logged["retrieval_mode"] == "tool_all"
+    assert len(logged["result_document_ids"]) > 0
     if public:
         public_vector = [float(value) for value in public["embedding"].strip("[]").split(",")]
         public_hits = projection.search_vector(public_vector, source_kinds=["nvd_cve"], top_k=1)
         assert public_hits[0].document_id == public["document_id"]
+
+
+def test_database_tool_docs_match_migration_seed_in_order(repo):
+    seed = json.loads((Path(__file__).resolve().parents[1] /
+                       "knowledgebase/migrations/tool_docs_v1.json").read_text(encoding="utf-8"))
+    rows = repo.conn.execute("""
+        SELECT d.document_id, d.body, t.tool_name, t.category, t.position
+        FROM kb.documents d JOIN kb.tool_documents t USING (document_id)
+    """).fetchall()
+    actual = {(row["tool_name"], row["category"]): row for row in rows}
+    positions = {}
+    assert len(actual) == len(seed)
+    for item in seed:
+        tool, category = item["tool"], item["category"]
+        expected_position = positions.get(tool, 0)
+        positions[tool] = expected_position + 1
+        row = actual[(tool, category)]
+        assert row["document_id"] == f"tool:{tool}:{category}"
+        assert row["body"] == f"[{tool}] [{category}]\n{item['content'].strip()}"
+        assert row["position"] == expected_position
+
+
+def test_public_source_manifest_matches_database_provenance(repo):
+    manifest = json.loads((Path(__file__).resolve().parents[1] /
+                           "knowledgebase/source-manifest.json").read_text(encoding="utf-8"))
+    counts = manifest["counts"]
+    actual = repo.conn.execute("""
+        SELECT (SELECT count(*) FROM kb.cves) AS cves,
+               (SELECT count(*) FROM kb.cwe_entries) AS cwe_entries,
+               (SELECT count(*) FROM kb.documents
+                WHERE source_kind IN ('nvd_cve', 'mitre_cwe')) AS public_documents
+    """).fetchone()
+    assert all(counts[key] == actual[key] for key in ("cves", "cwe_entries", "public_documents"))
+    sources = repo.conn.execute("""
+        SELECT source_key, source_kind, source_version, source_url,
+               archive_sha256, content_sha256, record_count
+        FROM kb.source_imports WHERE source_kind IN ('nvd_cve', 'mitre_cwe')
+    """).fetchall()
+    by_key = {row["source_key"]: row for row in sources}
+    assert len(by_key) == len(manifest["sources"]) == 12
+    for item in manifest["sources"]:
+        row = by_key[item["key"]]
+        assert (row["source_kind"], row["source_version"], row["source_url"],
+                row["archive_sha256"].strip(), row["content_sha256"].strip(),
+                row["record_count"]) == (item["kind"], item["version"], item["url"],
+                                         item["archive_sha256"], item["content_sha256"],
+                                         item["record_count"])
 
 
 def test_full_agent_graph_uses_database_docs_and_captures_exact_evidence(repo, tmp_path):
@@ -112,7 +191,9 @@ def test_full_agent_graph_uses_database_docs_and_captures_exact_evidence(repo, t
             raise RollbackFixture()
 
 
-def test_controller_boots_real_postgres_and_runs_scripted_session(repo, tmp_path, monkeypatch):
+@pytest.mark.parametrize("force_faiss_failure", [False, True])
+def test_controller_boots_real_postgres_and_runs_scripted_session(
+        repo, tmp_path, monkeypatch, force_faiss_failure):
     import yaml
     import ai.orchestration.session_controller as controller
 
@@ -130,6 +211,10 @@ def test_controller_boots_real_postgres_and_runs_scripted_session(repo, tmp_path
     monkeypatch.setattr(controller, "RunManager", lambda **kwargs: runner)
     monkeypatch.setattr(controller, "ActionFilter", lambda **kwargs: Approver())
     monkeypatch.setattr(controller, "KnowledgeRepository", lambda: repo)
+    if force_faiss_failure:
+        def unavailable(*args):
+            raise RuntimeError("FAISS unavailable in fixture")
+        monkeypatch.setattr(controller, "FaissProjection", unavailable)
     original_close = repo.close
     repo.close = lambda: None
     try:

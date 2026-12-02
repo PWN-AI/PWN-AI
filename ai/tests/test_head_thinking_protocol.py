@@ -100,6 +100,16 @@ def test_fenced_final_json_and_case_insensitive_status_are_accepted():
     assert plan(LLM(text)).stop_reason == "Required evidence unavailable"
 
 
+@pytest.mark.parametrize("ending", [
+    lambda value: value,
+    lambda value: "```json\n" + value + "\n```",
+])
+def test_ready_accepts_a_single_final_record_after_model_prose(ending):
+    text = ("Status: ready\nA draft list was incomplete, so I checked the supplied facts.\n"
+            + ending(json.dumps(stop_proposal())))
+    assert plan(LLM(text)).stop_reason == "Required evidence unavailable"
+
+
 def test_ready_still_requires_valid_evidence_references_and_phase_schema():
     data = proposal()
     data["evidence_refs"] = ["attempt:never-executed"]

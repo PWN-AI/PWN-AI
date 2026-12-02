@@ -9,8 +9,9 @@
    pgvector model/dimension/hash guards, ordered tool IDs, target-scoped
    runtime records, full-text and trigram indexes. Import the 23 versioned
    tool chunks with `migrate_tool_docs.py`.
-3. **Prepare retrieval.** Apply `migrations/003_bm25.sql` after bulk loads
-   and `migrations/005_embedding_digest.sql` before embedding.
+3. **Prepare retrieval.** Apply `migrations/003_bm25.sql` after bulk loads,
+   `migrations/005_embedding_digest.sql` before embedding, and
+   `migrations/006_retrieval_observability.sql` before starting the runner.
    Generate compatible 768-dimensional vectors with the model digest and
    document/query task prefixes pinned by the resumable backfill.
    Keep FAISS as an in-memory projection; resolve candidate IDs back to
@@ -19,7 +20,8 @@
    Remove the checked-in index and relocated retriever code. Check exact
    source IDs, ordered tool parameters, technical literals, BM25, FAISS ID
    mapping, target isolation, execution gating and scan capture. Run the full
-   suite, `verify.sql` and a fixture-controlled graph against PostgreSQL.
+   suite, `verify.sql`, `verify_embeddings.sql` after backfill, and a
+   fixture-controlled graph against PostgreSQL.
 
 Git holds schema, code and migration inputs only. A fresh clone must run the
 imports and embedding backfill; the local database is not pushed.

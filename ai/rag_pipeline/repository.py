@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -92,6 +93,12 @@ class KnowledgeRepository:
         self.close()
 
     def require_ready(self) -> int:
+        audit = self.conn.execute("""
+            SELECT to_regclass('kb.vector_index_builds') IS NOT NULL AS builds,
+                   to_regclass('kb.retrieval_logs') IS NOT NULL AS logs
+        """).fetchone()
+        if not audit["builds"] or not audit["logs"]:
+            raise RuntimeError("PostgreSQL retrieval audit tables are missing; run migrations/006_retrieval_observability.sql")
         row = self.conn.execute("""
             SELECT (SELECT count(*) FROM kb.tool_documents) AS n,
                    (SELECT record_count FROM kb.source_imports
@@ -182,12 +189,68 @@ class KnowledgeRepository:
         with self.conn.transaction():
             with self.conn.cursor(name="kb_faiss_build") as cursor:
                 cursor.execute("""
-                    SELECT d.row_id, e.embedding::text AS embedding
+                    SELECT d.row_id, d.source_kind, d.content_sha256,
+                           e.embedding::text AS embedding
                     FROM kb.document_embeddings e JOIN kb.documents d USING (document_id)
                     WHERE e.model_id = %s AND e.content_sha256 = d.content_sha256
+                    ORDER BY d.row_id
                 """, (model_id,))
                 while rows := cursor.fetchmany(batch_size):
-                    yield [(row["row_id"], row["embedding"]) for row in rows]
+                    yield [(row["row_id"], row["source_kind"], row["content_sha256"],
+                            row["embedding"]) for row in rows]
+
+    def record_index_build(self, model_id: str, *, dimensions: int, vector_count: int,
+                           corpus_sha256: str, source_counts: dict[str, int]) -> None:
+        digest = self.model_digest(model_id)
+        protocol = self.embedding_protocol(model_id)
+        if not digest or not protocol:
+            raise ValueError("Embedding model digest and protocol must be pinned")
+        self.conn.execute("""
+            INSERT INTO kb.vector_index_builds
+              (engine, model_id, model_digest, embedding_protocol, dimensions,
+               vector_count, corpus_sha256, source_counts)
+            VALUES ('faiss', %s, %s, %s, %s, %s, %s, %s::jsonb)
+        """, (model_id, digest, protocol, dimensions, vector_count,
+              corpus_sha256, json.dumps(source_counts)))
+
+    def record_retrieval(self, query: str, *, mode: str, source_kinds: Sequence[str],
+                         target_scope: str | None, hits: Sequence[KnowledgeHit],
+                         semantic_engine: str | None, latency_ms: float) -> None:
+        encoded = query.encode("utf-8")
+        self.conn.execute("""
+            INSERT INTO kb.retrieval_logs
+              (query_sha256, query_length, retrieval_mode, source_kinds,
+               target_scope, result_document_ids, semantic_engine, latency_ms)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """, (hashlib.sha256(encoded).hexdigest(), len(encoded), mode,
+              list(source_kinds), target_scope, [hit.document_id for hit in hits],
+              semantic_engine, max(0.0, latency_ms)))
+
+    def vector_search(self, model_id: str, vector: Sequence[float], *,
+                      target_scope: str | None = None,
+                      source_kinds: Sequence[str] | None = None,
+                      limit: int = 10) -> list[KnowledgeHit]:
+        """Exact pgvector fallback, with the same hydration and scope as FAISS."""
+        dimensions = self.embedding_dimensions(model_id)
+        if len(vector) != dimensions or not all(math.isfinite(float(value)) for value in vector):
+            raise ValueError("Query embedding dimensions or values are invalid")
+        if not any(float(value) for value in vector):
+            raise ValueError("Query embedding is zero")
+        literal = "[" + ",".join(format(float(value), ".9g") for value in vector) + "]"
+        allowed = list(source_kinds) if source_kinds else None
+        rows = self.conn.execute("""
+            SELECT d.*, t.tool_name, t.category,
+                   e.embedding <=> %s::vector AS distance
+            FROM kb.document_embeddings e
+            JOIN kb.documents d USING (document_id)
+            LEFT JOIN kb.tool_documents t USING (document_id)
+            LEFT JOIN kb.runtime_documents r USING (document_id)
+            WHERE e.model_id = %s AND e.content_sha256 = d.content_sha256
+              AND (%s::text[] IS NULL OR d.source_kind = ANY(%s))
+              AND (r.document_id IS NULL OR r.target_scope = %s)
+            ORDER BY e.embedding <=> %s::vector, d.document_id LIMIT %s
+        """, (literal, model_id, allowed, allowed, target_scope, literal, limit)).fetchall()
+        return [self._hit(row, 1.0 - row["distance"], "pgvector_cosine") for row in rows]
 
     def exact_search(self, query: str, *, target_scope: str | None = None,
                      source_kinds: Sequence[str] | None = None, limit: int = 10) -> list[KnowledgeHit]:

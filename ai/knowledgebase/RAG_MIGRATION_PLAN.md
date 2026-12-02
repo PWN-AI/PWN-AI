@@ -1,9 +1,12 @@
 # Runner RAG migration plan and acceptance gates
 
-This implementation stops at BM25 lexical retrieval. It retains the ReAct
+This implementation follows points 1–4 of the
+[RAG Engine Component](https://app.notion.com/p/RAG-Engine-Component-3915a5933d4e802480f6fe2c6f844112)
+reference and stops at BM25 lexical retrieval. It retains the ReAct
 implementor, head planner, feedback agent, approval checks and actual tool
-execution flow. The requested Notion page was not supplied, so its numbered
-points cannot yet be checked against this plan.
+execution flow. The retriever de-duplicates results across its existing
+routes; point-5 RRF/boosted fusion, reranking and later components remain
+outside this migration.
 
 ## 1. Canonical database and access
 
@@ -11,37 +14,44 @@ Use PostgreSQL for NVD/CWE text, all 23 tool chunks, scans/evidence,
 provenance, embedding metadata and pgvector values. Give the runner a
 password-authenticated role with only the read/write access it needs. Load
 the DSN from an ignored `.env`. Fail startup for missing tool documents or
-stale BM25 corpus statistics. Verify source counts, hashes and joins with
-`verify.sql`.
+stale BM25 corpus statistics. Store FAISS reconstruction versions and
+retrieval audit records in PostgreSQL, hashing query text to avoid copying
+technical secrets into another table. Verify source counts, hashes and joins
+with `verify.sql`.
 
-## 2. Exact and structured retrieval
-
-Route CVE/CWE IDs to indexed document keys. Fetch a named tool's complete
-documentation through `(tool_name,position)` so no parameter is lost to top-k.
-Escape literal flags, paths, parameters, errors and payloads before searching
-the trigram-backed body index. Filter prior scans/evidence to the target
-scope. Return database IDs, source URLs and types. Only `tool_doc` records
-may add to the implementor's tool execution gate.
-
-## 3. Semantic FAISS projection
+## 2. pgvector embedding management
 
 Pin `nomic-embed-text` at 768 dimensions, an Ollama manifest digest, and the
 model's RAG task-prefix protocol (`search_document: ` for documents,
 `search_query: ` for queries). Store normalized vectors in pgvector with
-content-hash validation. Backfill missing NVD/CWE vectors in
-resumable batches and embed new scans/evidence when captured. Build
-`IndexIDMap2(IndexFlatIP)` from database IDs/vectors at startup; fetch the
-authoritative text from PostgreSQL. Never load or save a FAISS file. Reject
-dimension mismatches. If the model is offline, exact/BM25 still work and
+content-hash validation and reject dimension mismatches. Backfill missing
+NVD/CWE/tool vectors in resumable batches and embed new scans/evidence when
+captured. Provide exact pgvector cosine search for filtered subsets and as a
+semantic fallback. A local full-corpus fallback returned a stored CVE vector
+in about 1.4 seconds during verification.
+
+## 3. Semantic FAISS projection
+
+Build `IndexIDMap2(IndexFlatIP)` from database IDs/vectors at startup; fetch the
+authoritative text from PostgreSQL. Keep small in-memory source projections
+for tool docs, CWE, and runtime records to avoid full-CVE overfetch. Never
+load or save a FAISS file. If FAISS build or query execution fails, use the
+pgvector route. If the embedding model is offline, exact/BM25 still work and
 semantic unavailability is reported.
 
-## 4. BM25 and runner wiring
+## 4. BM25 lexical search, exact lookup and runner wiring
 
 Use PostgreSQL GIN full-text search for bounded candidates, then rank them
 with BM25 using corpus-wide document frequencies and average length in
 `kb.bm25_terms`/`kb.bm25_corpus`. Rebuild after bulk imports and increment
-statistics transactionally for runtime records. Wire tool, knowledge and
-exact retrieval actions into the ReAct loop. Give the head a bounded
+statistics transactionally for runtime records. Route CVE/CWE IDs to indexed
+document keys. Fetch a named tool's complete documentation through
+`(tool_name, position)` so no parameter is lost to top-k. Escape literal
+flags, paths, parameters, errors and payloads before searching the
+trigram-backed body index. Filter prior scans/evidence to the target scope.
+Only `tool_doc` records may add to the implementor's tool execution gate.
+Wire tool, knowledge and exact retrieval actions into the ReAct loop. Give
+the head a bounded
 knowledgebase context; preserve the current-session evidence ledger. Record
 actual scans/findings for later sessions. Missing tool documentation remains
 a hard stop to execution.
@@ -57,13 +67,24 @@ a hard stop to execution.
 | `models.local.yaml`, `ollama_client.py`, dependency lists | Remove file-index settings, align the embedding model ID, configure local URLs through environment variables and install psycopg. |
 | SQL migrations, source loader and tests | Keep source IDs, vector dimensions, BM25 statistics, exact literals and target scoping verifiable after refreshes. |
 
+## Cutover risks and required checks
+
+| Risk | Control and acceptance check |
+| --- | --- |
+| A partial or changed NVD/CWE feed | Import each source transactionally, record archive/content hashes and feed counts, and run `verify.sql` plus the checked-in manifest comparison. A failed import leaves the prior source version intact. |
+| Missing or reordered tool parameters | Compare all 23 database chunks and their `(tool_name, position)` order with the versioned seed; complete tool lookup is a hard pre-execution gate. |
+| Stale or mixed vectors | Pin the Ollama digest and document/query prefix protocol, invalidate changed document hashes, run the resumable backfill, then require zero missing public/tool vectors with `verify_embeddings.sql`. |
+| Slow or incorrect candidate lookup | Use primary keys for CVE/CWE IDs, B-tree tool order, trigram literal lookup and BM25 for lexical candidates. Keep source-specific in-memory FAISS indexes for small collections and resolve every vector ID back to PostgreSQL. |
+| Cross-target prior-scan leakage | Store observed scans/evidence with a normalized target scope and filter exact, lexical and semantic candidates before returning text. Check isolation in the live database test. |
+| Database or embedding-model outage | Fail runner startup when PostgreSQL/tool docs/BM25 are unavailable. When only the embedding model is unavailable but the LLM roles still work, exact/BM25 remain usable and runtime text is retained for later embedding. |
+| A missed old `ai/rag` reference or accidentally pushed data | Search imports/config/docs for old paths, verify the tracked Git tree has no old directory, feed archive, dump or FAISS file, then push only code and small migration inputs. |
+
 - Test source IDs, tool parameters, BM25, FAISS IDs, action gating, technical
-  literals and target isolation against live PostgreSQL. Run a full scripted
-  graph without probing an external target.
-- Complete semantic CVE/CWE coverage requires finishing the embedding
-  backfill for all 262,463 public-source documents. Exact/BM25 already cover
-  every imported source document. Check vector counts by source before
-  claiming full semantic coverage.
+  literals, audit records and target isolation against live PostgreSQL. Run a
+  full scripted graph without probing an external target.
+- The local database has 262,463 public-source embeddings and all 23 tool
+  embeddings. Run `verify_embeddings.sql` after each refresh before claiming
+  full semantic coverage in another environment.
 - A source refresh invalidates changed embeddings. Rebuild BM25, backfill
   vectors, then restart the runner to reconstruct FAISS. A model or prefix
   protocol change requires a complete vector rebuild under a new model ID.

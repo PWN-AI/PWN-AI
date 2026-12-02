@@ -7,6 +7,14 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN
         RAISE EXCEPTION 'pgvector is not installed in this database';
     END IF;
+    IF to_regclass('kb.vector_index_builds') IS NULL OR
+       to_regclass('kb.retrieval_logs') IS NULL THEN
+        RAISE EXCEPTION 'Retrieval audit migration is missing';
+    END IF;
+    IF NOT has_table_privilege('pwnai_runtime', 'kb.vector_index_builds', 'INSERT') OR
+       NOT has_table_privilege('pwnai_runtime', 'kb.retrieval_logs', 'INSERT') THEN
+        RAISE EXCEPTION 'Runtime role lacks retrieval audit grants';
+    END IF;
     IF (SELECT count(*) FROM kb.source_imports WHERE source_kind = 'nvd_cve') <> 11 THEN
         RAISE EXCEPTION 'Expected all 11 NVD feeds';
     END IF;
