@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, List
 
-from ai.rag.retriever import RetrievedDocumentation, ToolRetriever
+from ai.knowledgebase.retriever import RetrievedDocumentation, ToolRetriever
 
 
 @dataclass

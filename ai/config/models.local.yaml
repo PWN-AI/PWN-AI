@@ -60,7 +60,7 @@ runtime:
 
 rag:
   enabled: true
-  persist_dir: "ai/rag/index"
+  persist_dir: "ai/knowledgebase/index"
   # Head objective planning/reflection has no retrieval loop.
   # Maximum RAG calls per decision; a final execution/return call is reserved separately.
   max_react_iterations_impl: 3

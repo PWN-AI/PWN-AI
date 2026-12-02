@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 from ai.agents.head.planner import ObservationHandoff
 from ai.contracts.schemas import ToolRequest
 from ai.llm.json_utils import parse_json_object
-from ai.rag.retriever import ToolRetriever
+from ai.knowledgebase.retriever import ToolRetriever
 from ai.agents.implementor.contracts import ObjectiveReport
 
 

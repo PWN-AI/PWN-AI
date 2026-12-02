@@ -1,6 +1,6 @@
 """Build or rebuild the FAISS index from tool knowledge base.
 
-Can be run as a script: python -m ai.rag.ingest
+Can be run as a script: python -m ai.knowledgebase.ingest
 Or called programmatically via ensure_index_ready().
 """
 
@@ -11,11 +11,11 @@ import os
 from pathlib import Path
 from typing import Dict, Optional
 
-from ai.rag.tool_knowledge import get_tool_documents
-from ai.rag.vector_store import ToolVectorStore
+from ai.knowledgebase.tool_knowledge import get_tool_documents
+from ai.knowledgebase.vector_store import ToolVectorStore
 
 
-DEFAULT_PERSIST_DIR = Path(__file__).resolve().parents[1] / "rag" / "index"
+DEFAULT_PERSIST_DIR = Path(__file__).resolve().parent / "index"
 
 
 def build_index(
@@ -28,7 +28,7 @@ def build_index(
     """Build the FAISS index from tool knowledge documents.
 
     Args:
-        persist_dir: Where to save the index files. Defaults to ai/rag/index/
+        persist_dir: Where to save the index files. Defaults to ai/knowledgebase/index/
         ollama_base_url: Ollama API endpoint
         embedding_model: Embedding model name
         ollama_headers: Optional HTTP headers (e.g. Authorization) for Ollama API
@@ -123,7 +123,7 @@ if __name__ == "__main__":
     )
 
     if args.test_query:
-        from ai.rag.retriever import ToolRetriever
+        from ai.knowledgebase.retriever import ToolRetriever
         retriever = ToolRetriever(store)
         print(f"\n[Test Query] '{args.test_query}'")
         print(retriever.retrieve(args.test_query))

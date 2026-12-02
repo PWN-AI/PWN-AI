@@ -1,0 +1,4 @@
+psycopg[binary]>=3.2,<4
+ijson>=3.4,<4
+defusedxml>=0.7,<1
+simplejson>=3.20,<4

@@ -17,3 +17,11 @@ tools/
 AI_Project_Architecture.md
 
 pyvenv.cfg
+
+# The public-source database and downloaded feeds stay local.
+/ai/knowledgebase/downloads/
+/ai/knowledgebase/data/
+/ai/knowledgebase/*.dump
+/ai/knowledgebase/*.backup
+/ai/knowledgebase/nvdcve-2.0-*.json
+/ai/knowledgebase/cwec_*.xml

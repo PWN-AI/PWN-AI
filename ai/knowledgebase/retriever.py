@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import List, Optional
 
-from ai.rag.vector_store import ToolVectorStore
+from ai.knowledgebase.vector_store import ToolVectorStore
 
 
 @dataclass(frozen=True)

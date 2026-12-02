@@ -1,0 +1,221 @@
+{
+  "scope": {
+    "nvd_cve_years": [
+      2015,
+      2016,
+      2017,
+      2018,
+      2019,
+      2020,
+      2021,
+      2022,
+      2023,
+      2024,
+      2025
+    ],
+    "mitre_cwe_version": "5.0"
+  },
+  "counts": {
+    "cves": 260986,
+    "cwe_entries": 1477,
+    "documents": 262463,
+    "embeddings": 0,
+    "pgvector_version": "0.8.0"
+  },
+  "sources": [
+    {
+      "key": "mitre-cwe-5.0",
+      "kind": "mitre_cwe",
+      "version": "5.0",
+      "url": "https://cwe.mitre.org/data/xml/cwec_v5.0.xml.zip",
+      "archive_sha256": "bcda44c9abf61ff977f50c3c6649eea5a97a7b0626b0396c2c3ec4bfb973a3dc",
+      "content_sha256": "47165a9593def89c69b9ef50c34d99ac68db55df8373613e85e9cc9ceecefb1d",
+      "source_modified": null,
+      "record_count": 1477,
+      "imported_at": "2026-12-02 02:37:14.358903+02:00",
+      "details": {
+        "view": 62,
+        "grouping": 431,
+        "weakness": 984,
+        "relationships": 2435,
+        "external_references": 1081
+      }
+    },
+    {
+      "key": "nvd-2015",
+      "kind": "nvd_cve",
+      "version": "2.0",
+      "url": "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2015.json.zip",
+      "archive_sha256": "7e885116e9b1403dfaf2db29d3083c5a60564cf8377a8f8aa7031eca01d0112a",
+      "content_sha256": "9b302d04ffaf2816987350faa49ff170a7ee5b76e8c2b005873229817d041b31",
+      "source_modified": "2026-12-01 10:07:08+02:00",
+      "record_count": 8788,
+      "imported_at": "2026-12-02 02:37:37.206157+02:00",
+      "details": {
+        "feed_year": 2015,
+        "references": 84587,
+        "weakness_links": 8366
+      }
+    },
+    {
+      "key": "nvd-2016",
+      "kind": "nvd_cve",
+      "version": "2.0",
+      "url": "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2016.json.zip",
+      "archive_sha256": "151bc95f924eccc000430c921a8474d1b23be944b0a5c4f37287d429fa35c952",
+      "content_sha256": "7bdac5ea1b6ffa261d21b0df1db3797aea728428ca365fff27fbdda16a60bb73",
+      "source_modified": "2026-12-01 10:07:01+02:00",
+      "record_count": 10658,
+      "imported_at": "2026-12-02 02:37:49.349185+02:00",
+      "details": {
+        "feed_year": 2016,
+        "references": 89060,
+        "weakness_links": 10160
+      }
+    },
+    {
+      "key": "nvd-2017",
+      "kind": "nvd_cve",
+      "version": "2.0",
+      "url": "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2017.json.zip",
+      "archive_sha256": "005f9b7474216d9f32cc2a5b281c9272bf9548a128baff6a81a065b547b00d9a",
+      "content_sha256": "3380e00a81a61dd52b858ea960bb4b426abed0a230418ec64729ef0ec9697b56",
+      "source_modified": "2026-12-01 10:06:52+02:00",
+      "record_count": 17115,
+      "imported_at": "2026-12-02 02:37:55.414577+02:00",
+      "details": {
+        "feed_year": 2017,
+        "references": 91282,
+        "weakness_links": 16738
+      }
+    },
+    {
+      "key": "nvd-2018",
+      "kind": "nvd_cve",
+      "version": "2.0",
+      "url": "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2018.json.zip",
+      "archive_sha256": "42bca64a4371283a627367734c8c0ea88ed2d743c2e9c7e89362fb8047f09fd3",
+      "content_sha256": "f67fda815fcd1385b932d61c17ec1c9c99abf6af0150390f5e82694a978c133f",
+      "source_modified": "2026-12-01 10:05:37+02:00",
+      "record_count": 17822,
+      "imported_at": "2026-12-02 02:38:02.846067+02:00",
+      "details": {
+        "feed_year": 2018,
+        "references": 93166,
+        "weakness_links": 18649
+      }
+    },
+    {
+      "key": "nvd-2019",
+      "kind": "nvd_cve",
+      "version": "2.0",
+      "url": "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2019.json.zip",
+      "archive_sha256": "ec2c5f765446f8a5bcb4034c3955469ea830119c44571b0ae62d17b89e807f71",
+      "content_sha256": "1c7bb38ea5fdf445d5604ac0e5a2b6322e34487e497fe0a7be8d209cd0f74dc1",
+      "source_modified": "2026-11-28 10:03:47+02:00",
+      "record_count": 17689,
+      "imported_at": "2026-12-02 02:38:26.240649+02:00",
+      "details": {
+        "feed_year": 2019,
+        "references": 87548,
+        "weakness_links": 19305
+      }
+    },
+    {
+      "key": "nvd-2020",
+      "kind": "nvd_cve",
+      "version": "2.0",
+      "url": "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2020.json.zip",
+      "archive_sha256": "ee3ebaa83dabb1b655b3ee4fd8d626556109773fe1db319fce70b8247c0a9d9b",
+      "content_sha256": "952027fa96611cebcbcada970b2900ac80ccc96e89ab5a1154c3ebc64a82e434",
+      "source_modified": "2026-11-28 10:03:31+02:00",
+      "record_count": 21142,
+      "imported_at": "2026-12-02 02:38:36.131261+02:00",
+      "details": {
+        "feed_year": 2020,
+        "references": 90714,
+        "weakness_links": 24246
+      }
+    },
+    {
+      "key": "nvd-2021",
+      "kind": "nvd_cve",
+      "version": "2.0",
+      "url": "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2021.json.zip",
+      "archive_sha256": "b65bca5c3cefc4975ead3c26d6c5c1b9bc16c890e443d31a13b2324230045b4f",
+      "content_sha256": "a681df2ed5cd88e263a1fb64897e209006600659ef55d3f17721451bce85e29c",
+      "source_modified": "2026-12-01 10:04:53+02:00",
+      "record_count": 23501,
+      "imported_at": "2026-12-02 02:38:54.015793+02:00",
+      "details": {
+        "feed_year": 2021,
+        "references": 100420,
+        "weakness_links": 29571
+      }
+    },
+    {
+      "key": "nvd-2022",
+      "kind": "nvd_cve",
+      "version": "2.0",
+      "url": "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2022.json.zip",
+      "archive_sha256": "d715764c299812f7e6183ddf04baca443616deb9c52abf732229cfba5d813561",
+      "content_sha256": "4d3f613f3a538bf42e7b4b3c15315dc57cd5fec5bd6bfc7b1a498a9537a1b7c0",
+      "source_modified": "2026-12-01 10:03:45+02:00",
+      "record_count": 27644,
+      "imported_at": "2026-12-02 02:39:11.567214+02:00",
+      "details": {
+        "feed_year": 2022,
+        "references": 105635,
+        "weakness_links": 38377
+      }
+    },
+    {
+      "key": "nvd-2023",
+      "kind": "nvd_cve",
+      "version": "2.0",
+      "url": "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2023.json.zip",
+      "archive_sha256": "9eb94fa6894e461377a7c416aaecdd0af009de7d68b58cd0632f4da648184db1",
+      "content_sha256": "3a3c9bfc6adbdde1b3ffe46e377696001ef314c6055eeee7b2c309d81578526d",
+      "source_modified": "2026-12-01 10:03:20+02:00",
+      "record_count": 31519,
+      "imported_at": "2026-12-02 02:39:28.929732+02:00",
+      "details": {
+        "feed_year": 2023,
+        "references": 124828,
+        "weakness_links": 44324
+      }
+    },
+    {
+      "key": "nvd-2024",
+      "kind": "nvd_cve",
+      "version": "2.0",
+      "url": "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2024.json.zip",
+      "archive_sha256": "86e708c2c071a4bd8d940d8237754a0773de003c51136afacb2f21871c034d9d",
+      "content_sha256": "de8f418cea853b5c88ed1832335be8e32a8234f1c5a6897e01771aba5c57c7bc",
+      "source_modified": "2026-12-01 10:02:26+02:00",
+      "record_count": 39384,
+      "imported_at": "2026-12-02 02:39:46.763779+02:00",
+      "details": {
+        "feed_year": 2024,
+        "references": 133324,
+        "weakness_links": 52316
+      }
+    },
+    {
+      "key": "nvd-2025",
+      "kind": "nvd_cve",
+      "version": "2.0",
+      "url": "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2025.json.zip",
+      "archive_sha256": "184414c724e6abb9c04b8e8d5eaf65af7b8789e4f51d8a62dce3372da75a196e",
+      "content_sha256": "8f9bc5c5973cb9d6f8c314dd4aa5100102f56d480d80fad6fec1b422aa683e95",
+      "source_modified": "2026-12-01 10:01:26+02:00",
+      "record_count": 45724,
+      "imported_at": "2026-12-02 02:40:08.023185+02:00",
+      "details": {
+        "feed_year": 2025,
+        "references": 117583,
+        "weakness_links": 55330
+      }
+    }
+  ]
+}

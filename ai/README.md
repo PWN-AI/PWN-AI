@@ -61,6 +61,10 @@ You can copy `ai/cases.example.json` and edit it for your own testing matrix.
 
 Model and runtime config:
 - `ai/config/models.local.yaml`
+- Knowledgebase setup and source provenance: `ai/knowledgebase/README.md`
+- PostgreSQL build and later RAG migration plans:
+  `ai/knowledgebase/KNOWLEDGEBASE_PLAN.md` and
+  `ai/knowledgebase/RAG_MIGRATION_PLAN.md`
 
 Choose provider per role in config:
 

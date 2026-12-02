@@ -16,8 +16,8 @@ from ai.execution.run_manager import RunManager
 from ai.llm.ollama_client import build_feedback_client, build_ollama_clients, resolve_model_config, resolve_model_connection
 from ai.orchestration.langgraph_flow import build_phase1_graph
 from ai.orchestration.state import SessionState
-from ai.rag.ingest import ensure_index_ready
-from ai.rag.retriever import ToolRetriever
+from ai.knowledgebase.ingest import ensure_index_ready
+from ai.knowledgebase.retriever import ToolRetriever
 from ai.reporting.report_generator import ReportGenerator
 from ai.safety.action_filter import ActionFilter
 
@@ -104,7 +104,7 @@ def run_session(args: argparse.Namespace) -> SessionState:
         ollama_base_url = embed_conn["base_url"]
         ollama_headers = embed_conn.get("headers", {})
         embedding_model = cfg.get("models", {}).get("embedding", {}).get("model", "nomic-embed-text")
-        persist_dir = project_root / rag_cfg.get("persist_dir", "ai/rag/index")
+        persist_dir = project_root / rag_cfg.get("persist_dir", "ai/knowledgebase/index")
         print(
             f"[RAG] embedding provider: {embed_conn['provider']} | "
             f"base_url: {ollama_base_url} | model: {embedding_model}"
