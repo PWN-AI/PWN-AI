@@ -57,9 +57,18 @@ class ImplementorCompiler:
         for _ in range(max_calls):
             if time.monotonic() >= limits["deadline"]:
                 raise RuntimeError("Objective time budget exhausted during implementor assessment.")
+            documentation_instruction = (
+                "No tool documentation has been retrieved within this objective. If you intend "
+                "to execute a tool, your next action must be retrieve_all_tool_docs for that exact "
+                "tool name. Head context and CVE/CWE retrieval do not satisfy this gate. "
+                if not local_state["documented_tools"] else
+                f"Runtime-confirmed documented tools: {', '.join(local_state['documented_tools'])}. "
+            )
             messages = [SystemMessage(content=self.system_prompt +
                 f"\nRuntime decision budgets: {self.max_iterations - retrievals_used} retrieval call(s) left; "
                 f"{max(0, self.max_validation_retries - max(0, validation_failures - 1))} validation repair(s) left. "
+                "The objective action limit counts actual tool executions, not documentation retrievals. "
+                + documentation_instruction +
                 "A final execution request or return is allowed after retrieval. When no retrieval calls remain, "
                 "use execute_tool with existing documentation or return_to_head; do not request another retrieval.")] + [
                 constructors[item["role"]](content=item["content"]) for item in local_state["messages"]]
@@ -107,7 +116,9 @@ class ImplementorCompiler:
                     if request.task_id != task_id:
                         raise ValueError("Use the supplied next_task_id.")
                     if request.tool_name not in local_state["documented_tools"]:
-                        raise ValueError("Retrieve documentation for this exact tool before executing it.")
+                        raise ValueError(f"Retrieve documentation for this exact tool: call retrieve_all_tool_docs "
+                                         f"with {request.tool_name} before executing it; "
+                                         "documentation retrieval does not use the tool-action budget.")
                     print(f"[Implementor] Observation: {step.assessment}", flush=True)
                     return request
                 elif step.action == "return_to_head":

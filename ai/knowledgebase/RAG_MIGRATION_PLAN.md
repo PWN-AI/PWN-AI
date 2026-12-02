@@ -25,8 +25,10 @@ may add to the implementor's tool execution gate.
 
 ## 3. Semantic FAISS projection
 
-Pin `nomic-embed-text` at 768 dimensions and an Ollama manifest digest. Store normalized vectors in
-pgvector with content-hash validation. Backfill missing NVD/CWE vectors in
+Pin `nomic-embed-text` at 768 dimensions, an Ollama manifest digest, and the
+model's RAG task-prefix protocol (`search_document: ` for documents,
+`search_query: ` for queries). Store normalized vectors in pgvector with
+content-hash validation. Backfill missing NVD/CWE vectors in
 resumable batches and embed new scans/evidence when captured. Build
 `IndexIDMap2(IndexFlatIP)` from database IDs/vectors at startup; fetch the
 authoritative text from PostgreSQL. Never load or save a FAISS file. Reject
@@ -63,6 +65,7 @@ a hard stop to execution.
   every imported source document. Check vector counts by source before
   claiming full semantic coverage.
 - A source refresh invalidates changed embeddings. Rebuild BM25, backfill
-  vectors, then restart the runner to reconstruct FAISS.
+  vectors, then restart the runner to reconstruct FAISS. A model or prefix
+  protocol change requires a complete vector rebuild under a new model ID.
 - Do not push the database, source archives, model files, credentials or a
   FAISS snapshot. Commit only code, schema, migration seed, plans and tests.

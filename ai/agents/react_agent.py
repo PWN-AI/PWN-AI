@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Any, List
@@ -55,28 +56,51 @@ def _parse_react_output(text: str) -> ReActStep:
 
 def _execute_retrieval(step: ReActStep, retriever: ToolRetriever, label: str) -> RetrievedDocumentation:
     """Execute a retrieval action and return the observation."""
+    raw = step.action_input.strip()
+    fields = None
+    if raw.startswith("{"):
+        try:
+            decoded = json.loads(raw)
+            if isinstance(decoded, dict) and any(key in decoded for key in ("query", "tool_name", "literal")):
+                fields = decoded
+        except json.JSONDecodeError:
+            pass
+
+    def field(name: str) -> str:
+        value = fields.get(name) if fields is not None else raw
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Retrieval action requires a nonempty {name} string")
+        return value.strip()
+
     if step.action == "retrieve_tool_info":
-        print(f"[{label}] Retrieving: {step.action_input}...")
-        return retriever.retrieve_result(step.action_input, top_k=4)
+        query = field("query")
+        print(f"[{label}] Retrieving: {query}...")
+        return retriever.retrieve_result(query, top_k=4)
 
     elif step.action == "retrieve_args":
-        parts = step.action_input.split(":", 1)
+        if fields is not None and "tool_name" in fields:
+            tool_name, query = field("tool_name"), field("query")
+            print(f"[{label}] Retrieving args for {tool_name}: {query}...")
+            return retriever.retrieve_for_tool_result(tool_name, query, top_k=3)
+        query_input = field("query")
+        parts = query_input.split(":", 1)
         if len(parts) == 2:
             tool_name = parts[0].strip()
             query = parts[1].strip()
             print(f"[{label}] Retrieving args for {tool_name}: {query}...")
             return retriever.retrieve_for_tool_result(tool_name, query, top_k=3)
-        return retriever.retrieve_result(step.action_input, top_k=3)
+        return retriever.retrieve_result(query_input, top_k=3)
 
     elif step.action == "retrieve_all_tool_docs":
-        tool_name = step.action_input.strip()
+        tool_name = field("tool_name")
         print(f"[{label}] Retrieving all docs for: {tool_name}")
         return retriever.retrieve_all_for_tool_result(tool_name)
 
     elif step.action == "retrieve_knowledge":
-        return retriever.retrieve_knowledge_result(step.action_input)
+        return retriever.retrieve_knowledge_result(field("query"))
 
     elif step.action == "retrieve_exact":
-        return retriever.retrieve_knowledge_result(step.action_input, exact_only=True)
+        query = field("literal") if fields is not None and "literal" in fields else field("query")
+        return retriever.retrieve_knowledge_result(query, exact_only=True)
 
     raise ValueError("Unsupported retrieval action.")

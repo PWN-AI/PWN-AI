@@ -14,7 +14,7 @@ from pathlib import Path
 import psycopg
 
 from ai.config.env_loader import load_project_env
-from ai.rag_pipeline.semantic import OllamaEmbedder
+from ai.rag_pipeline.semantic import EMBEDDING_PROTOCOL, OllamaEmbedder
 
 
 SOURCE_KINDS = ("nvd_cve", "mitre_cwe", "scan", "evidence", "tool_doc")
@@ -26,7 +26,7 @@ def backfill(conn: psycopg.Connection, embedder: OllamaEmbedder,
              max_documents: int | None = None) -> int:
     if batch_size < 1 or not 1 <= workers <= 16 or not set(source_kinds).issubset(SOURCE_KINDS):
         raise ValueError("Invalid batch size or source kind")
-    model = conn.execute("SELECT dimensions, model_digest FROM kb.embedding_models WHERE model_id = %s",
+    model = conn.execute("SELECT dimensions, model_digest, embedding_protocol FROM kb.embedding_models WHERE model_id = %s",
                          (embedder.model,)).fetchone()
     if model is None:
         raise LookupError(f"Register embedding model {embedder.model!r} in kb.embedding_models first")
@@ -34,13 +34,16 @@ def backfill(conn: psycopg.Connection, embedder: OllamaEmbedder,
     current_digest = embedder.digest()
     if model[1] and model[1] != current_digest:
         raise ValueError("Ollama model digest changed; choose a new model ID before backfilling")
-    if not model[1]:
+    if model[2] and model[2] != EMBEDDING_PROTOCOL:
+        raise ValueError("Embedding prefix protocol changed; choose a new model ID")
+    if not model[1] or not model[2]:
         existing = conn.execute("SELECT count(*) FROM kb.document_embeddings WHERE model_id = %s",
                                 (embedder.model,)).fetchone()[0]
         if existing:
-            raise ValueError("Existing embeddings lack a pinned model digest")
-        conn.execute("UPDATE kb.embedding_models SET model_digest = %s WHERE model_id = %s",
-                     (current_digest, embedder.model))
+            raise ValueError("Existing embeddings lack a pinned digest or prefix protocol")
+        conn.execute("""UPDATE kb.embedding_models
+                        SET model_digest = %s, embedding_protocol = %s WHERE model_id = %s""",
+                     (current_digest, EMBEDDING_PROTOCOL, embedder.model))
     embedder.expected_digest = current_digest
     embedder._verified_digest = True
     last_id, count = 0, 0
@@ -68,17 +71,20 @@ def backfill(conn: psycopg.Connection, embedder: OllamaEmbedder,
                 vectors = future.result()
                 if vectors.shape != (len(chunk), dimension):
                     raise ValueError(f"Model produced {vectors.shape[1]} dimensions; expected {dimension}")
+                values = []
+                for row, vector in zip(chunk, vectors):
+                    literal = "[" + ",".join(format(float(value), ".9g") for value in vector) + "]"
+                    values.append((embedder.model, row[1], row[3], literal))
                 with conn.transaction():
-                    for row, vector in zip(chunk, vectors):
-                        literal = "[" + ",".join(format(float(value), ".9g") for value in vector) + "]"
-                        conn.execute("""
+                    with conn.cursor() as cursor:
+                        cursor.executemany("""
                             INSERT INTO kb.document_embeddings
                               (model_id, document_id, content_sha256, embedding)
                             VALUES (%s, %s, %s, %s::vector)
                             ON CONFLICT (model_id, document_id) DO UPDATE SET
                               content_sha256 = EXCLUDED.content_sha256,
                               embedding = EXCLUDED.embedding
-                        """, (embedder.model, row[1], row[3], literal))
+                        """, values)
                 count += len(chunk)
             last_id = rows[-1][0]
             print(f"Embedded {count} documents (through row_id {last_id})", flush=True)

@@ -152,14 +152,16 @@ class ToolRetriever:
         return self.retrieve_all_for_tool_result(tool_name).text
 
     def retrieve_knowledge_result(self, query: str, *, top_k: int = 5,
-                                  exact_only: bool = False) -> RetrievedDocumentation:
+                                  exact_only: bool = False,
+                                  source_kinds: Sequence[str] | None = None) -> RetrievedDocumentation:
         self._ensure_ready()
         if not isinstance(self.store, KnowledgeRepository):
             raise RuntimeError("General knowledge requires a PostgreSQL repository")
-        exact = self.store.exact_search(query, target_scope=self.target_scope, limit=top_k)
-        lexical = [] if exact_only else self._bm25(query, top_k=top_k)
+        exact = self.store.exact_search(query, target_scope=self.target_scope,
+                                        source_kinds=source_kinds, limit=top_k)
+        lexical = [] if exact_only else self._bm25(query, source_kinds=source_kinds, top_k=top_k)
         semantic = [] if exact_only else self._semantic_search(
-            query, top_k=top_k, target_scope=self.target_scope)
+            query, top_k=top_k, target_scope=self.target_scope, source_kinds=source_kinds)
         hits = self._merge_hits(exact, lexical, semantic, top_k)
         if not hits:
             raise LookupError(f"No knowledgebase match for: {query}")

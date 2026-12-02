@@ -11,7 +11,8 @@
    tool chunks with `migrate_tool_docs.py`.
 3. **Prepare retrieval.** Apply `migrations/003_bm25.sql` after bulk loads
    and `migrations/005_embedding_digest.sql` before embedding.
-   Generate compatible 768-dimensional vectors with the resumable backfill.
+   Generate compatible 768-dimensional vectors with the model digest and
+   document/query task prefixes pinned by the resumable backfill.
    Keep FAISS as an in-memory projection; resolve candidate IDs back to
    PostgreSQL for authoritative text and provenance.
 4. **Cut over and verify.** Wire the runner and agent to `ai/rag_pipeline`.

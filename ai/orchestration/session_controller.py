@@ -258,7 +258,8 @@ def run_session(args: argparse.Namespace) -> SessionState:
     try:
         try:
             initial_state["knowledgebase_context"] = retriever.retrieve_knowledge_result(
-                args.goal, top_k=3).text[:9000]
+                args.goal, top_k=3,
+                source_kinds=["nvd_cve", "mitre_cwe", "scan", "evidence"]).text[:9000]
         except LookupError:
             pass
         # Four graph nodes per actual action, plus planning/return/feedback for each objective.

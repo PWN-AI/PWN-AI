@@ -9,8 +9,9 @@ import pytest
 
 from ai.agents.head.planner import ObservationHandoff
 from ai.agents.implementor.compiler import ImplementorCompiler
+from ai.agents.react_agent import ReActStep, _execute_retrieval
 from ai.contracts.schemas import TargetSpec, ToolName, ToolRequest
-from ai.rag_pipeline.retriever import ToolRetriever
+from ai.rag_pipeline.retriever import RetrievedDocumentation, ToolRetriever
 from ai.tests.test_planner_adaptive import (
     HeadLLM, LLM, final, observation, returned, run_graph,
 )
@@ -53,9 +54,12 @@ def advance(llm, retriever, *, retrieval_budget=3, repairs=2, local=None, trace=
 
 @pytest.mark.parametrize("retrieval_action, value", [
     ("retrieve_tool_info", "generic documentation query"),
+    ("retrieve_tool_info", json.dumps({"query": "generic documentation query"})),
     ("retrieve_args", FIRST + ": argument query"),
+    ("retrieve_args", json.dumps({"tool_name": FIRST, "query": "argument query"})),
     ("retrieve_args", "unqualified argument query"),
     ("retrieve_all_tool_docs", FIRST),
+    ("retrieve_all_tool_docs", json.dumps({"tool_name": FIRST})),
 ])
 def test_every_retrieval_action_satisfies_gate_from_actual_document_metadata(retrieval_action, value, capsys):
     llm = LLM(action(retrieval_action, value), execute())
@@ -76,6 +80,37 @@ def test_general_search_records_every_tool_actually_returned():
     assert result.tool_name == SECOND
     assert set(local["documented_tools"]) == {FIRST, SECOND}
     assert set(trace[0]["retrieved_tools"]) == {FIRST, SECOND}
+
+
+def test_background_knowledge_never_grants_tool_execution():
+    class KnowledgeThenTool:
+        def retrieve_knowledge_result(self, query, **kwargs):
+            return RetrievedDocumentation("CVE background mentioning a tool", ())
+        def retrieve_all_for_tool_result(self, tool):
+            return RetrievedDocumentation("Database tool documentation", (tool,))
+
+    llm = LLM(action("retrieve_knowledge", "CVE-2021-44228"), execute(),
+              action("retrieve_all_tool_docs", FIRST), execute())
+    result, local, trace = advance(llm, KnowledgeThenTool(), retrieval_budget=2, repairs=1)
+    assert result.tool_name == FIRST
+    assert local["documented_tools"] == [FIRST]
+    assert trace[0]["retrieved_tools"] == []
+    assert "exact tool" in trace[1]["error"]
+
+
+@pytest.mark.parametrize("action_input, expected", [
+    (json.dumps({"literal": "FLAG{case_sensitive}"}), "FLAG{case_sensitive}"),
+    ('{"id": 1}', '{"id": 1}'),
+])
+def test_exact_retrieval_accepts_structured_input_and_preserves_json_payloads(action_input, expected):
+    captured = []
+    class Retriever:
+        def retrieve_knowledge_result(self, query, **kwargs):
+            captured.append((query, kwargs))
+            return RetrievedDocumentation("Exact evidence", ())
+    _execute_retrieval(ReActStep(action="retrieve_exact", action_input=action_input),
+                       Retriever(), "Fixture")
+    assert captured == [(expected, {"exact_only": True})]
 
 
 def test_original_search_rejection_full_retrieval_sequence_can_finish_on_fourth_call(capsys):

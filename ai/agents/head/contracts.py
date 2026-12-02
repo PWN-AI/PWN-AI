@@ -15,7 +15,7 @@ class ObjectivePlan(Record):
     evidence_refs: list[str] = Field(default_factory=list)
     verified_facts: list[str] = Field(default_factory=list)
     hypotheses: list[str] = Field(default_factory=list)
-    success_criteria: list[str] = Field(default_factory=list)
+    success_criteria: list[str]
     constraints: list[str] = Field(default_factory=list)
     return_conditions: list[str] = Field(default_factory=list)
     memory_note: str = Field(min_length=1)
@@ -23,11 +23,19 @@ class ObjectivePlan(Record):
     open_questions: list[str] | None = None
     stop_reason: str = ""
 
+    @model_validator(mode="before")
+    @classmethod
+    def empty_stop_reason(cls, value):
+        if isinstance(value, dict) and value.get("stop_reason") is None:
+            return {**value, "stop_reason": ""}
+        return value
+
     @model_validator(mode="after")
     def check_decision(self) -> "ObjectivePlan":
         if self.decision == "continue":
-            if not self.objective or not self.observation_summary or not self.evidence_refs or not self.success_criteria:
-                raise ValueError("Continue requires one objective, evidence summary/references, and success criteria.")
+            for name in ("objective", "observation_summary", "evidence_refs", "success_criteria"):
+                if not getattr(self, name):
+                    raise ValueError(f"Continue requires a nonempty {name} field.")
             if self.stop_reason:
                 raise ValueError("Continue cannot contain a stop reason.")
         elif not self.stop_reason or self.objective:

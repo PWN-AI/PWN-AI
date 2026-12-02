@@ -2,7 +2,9 @@
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
+import psycopg
 import pytest
 
 from ai.config.env_loader import load_project_env
@@ -10,7 +12,7 @@ from ai.contracts.schemas import Finding
 from ai.orchestration.langgraph_flow import build_phase1_graph
 from ai.rag_pipeline.repository import KnowledgeRepository, scope_from_target
 from ai.rag_pipeline.retriever import ToolRetriever
-from ai.rag_pipeline.semantic import FaissProjection
+from ai.rag_pipeline.semantic import FaissProjection, OllamaEmbedder
 from ai.tests.test_planner_adaptive import (
     Analyzer, Approver, FeedbackLLM, HeadLLM, HeadProtocolFixture, LLM,
     RETRIEVE, Reporter, Runner,
@@ -56,6 +58,13 @@ def test_postgres_exact_ids_tool_docs_bm25_and_faiss(repo):
     hits = projection.search_vector(vector, source_kinds=["tool_doc"], top_k=1)
     assert hits[0].document_id == "tool:sql_injection:detection_flags"
     assert hits[0].score > 0.99
+    embedder = OllamaEmbedder("nomic-embed-text",
+                              os.environ.get("PWN_AI_EMBED_URL", "http://127.0.0.1:11435"),
+                              expected_digest=repo.model_digest("nomic-embed-text"))
+    projection.embedder = embedder
+    semantic_hits = projection.search("Find SQL injection with sqlmap batch detection flags",
+                                      source_kinds=["tool_doc"], top_k=3)
+    assert semantic_hits[0].document_id.startswith("tool:sql_injection:")
     if public:
         public_vector = [float(value) for value in public["embedding"].strip("[]").split(",")]
         public_hits = projection.search_vector(public_vector, source_kinds=["nvd_cve"], top_k=1)
@@ -132,6 +141,7 @@ def test_controller_boots_real_postgres_and_runs_scripted_session(repo, tmp_path
             with repo.conn.transaction():
                 state = controller.run_session(args)
                 assert len(runner.requests) == 1
+                assert "[tool_doc]" not in state.get("knowledgebase_context", "")
                 assert state["head_iterations"][0]["implementor_steps"][0]["retrieved_tools"] == ["nuclei_xss"]
                 hits = repo.exact_search("FLAG{runner-kb}", source_kinds=["scan"],
                                          target_scope=scope_from_target({"url": URL}))
@@ -144,3 +154,32 @@ def test_controller_boots_real_postgres_and_runs_scripted_session(repo, tmp_path
                 raise RollbackFixture()
     finally:
         repo.close = original_close
+
+
+def test_windows_runner_starts_dormant_wsl_database_once(monkeypatch):
+    import ai.rag_pipeline.repository as module
+
+    class Connection:
+        def execute(self, statement):
+            assert statement.startswith("SET statement_timeout")
+        def close(self):
+            pass
+
+    attempts, launches = [], []
+    def connect(*args, **kwargs):
+        attempts.append(kwargs)
+        if len(attempts) == 1:
+            raise psycopg.OperationalError("connection refused")
+        return Connection()
+
+    monkeypatch.setenv("PWN_AI_KB_WSL_DISTRO", "Debian13-WSL1")
+    monkeypatch.setattr(module, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(module, "subprocess", SimpleNamespace(
+        CREATE_NO_WINDOW=0, DEVNULL=-1,
+        Popen=lambda command, **kwargs: launches.append(command)))
+    monkeypatch.setattr(module, "time", SimpleNamespace(sleep=lambda seconds: None))
+    monkeypatch.setattr(module.psycopg, "connect", connect)
+    with module.KnowledgeRepository("dbname=pwnai_knowledgebase"):
+        pass
+    assert len(attempts) == 2
+    assert launches == [["wsl.exe", "-d", "Debian13-WSL1", "--", "sleep", "infinity"]]

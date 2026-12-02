@@ -170,6 +170,13 @@ class KnowledgeRepository:
             raise LookupError(f"Embedding model {model_id!r} is not registered")
         return row["model_digest"]
 
+    def embedding_protocol(self, model_id: str) -> str | None:
+        row = self.conn.execute("SELECT embedding_protocol FROM kb.embedding_models WHERE model_id = %s",
+                                (model_id,)).fetchone()
+        if row is None:
+            raise LookupError(f"Embedding model {model_id!r} is not registered")
+        return row["embedding_protocol"]
+
     def iter_embedding_batches(self, model_id: str, batch_size: int = 512):
         """Stream rows so a large NVD index does not duplicate all vectors in RAM."""
         with self.conn.transaction():

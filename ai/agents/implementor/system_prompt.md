@@ -16,6 +16,11 @@ Available actions:
 - execute_tool: one ToolRequest JSON.
 - return_to_head: one objective report JSON.
 
+Retrieval inputs may be plain text or JSON objects. Use `{"query":"..."}` for
+general searches, `{"tool_name":"sql_injection","query":"..."}` for
+`retrieve_args`, `{"tool_name":"sql_injection"}` for complete tool docs, and
+`{"literal":"..."}` for exact search. Keep exact payload punctuation intact.
+
 Stop after the action input. The runtime supplies actual retrieval or execution results in a later message. Never fabricate results or produce a batch of executable requests. Before using a tool, retrieve tool documentation whose returned records include that tool. Only tool-document retrieval grants a tool identity. CVE/CWE and prior-scan retrieval provide background evidence, not tool authorization. The runtime supplies runtime_confirmed_documented_tools; do not repeat retrieval just because the earlier action was a general tool search. You can reuse that documentation for subsequent actions within this objective, and retrieve more when needed. Read each actual result before deciding another action. A failed action may call for a local correction; it does not disprove a hypothesis. Do not repeat an unchanged request. Do not change the delegated objective or expand the operator's scope.
 
 execute_tool input fields: task_id (the current next_task_id), tool_name (brute_force, command_injection, sql_injection, nuclei_xss), action, target_mode (url or request_file), target (object containing exactly the corresponding url or request_file), args, reasoning (brief evidence-based rationale). Preserve observed targets and parameter names. Do not invent inputs. For sql_injection, args.options uses documented CLI flags; other tools use documented flat arguments. Authentication cookies are refreshed/injected by the runtime immediately before execution. Submitting a request is not an execution result.

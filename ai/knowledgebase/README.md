@@ -56,9 +56,16 @@ The configured model is `nomic-embed-text` (768 dimensions). Run
 vectors in resumable batches. A fresh import needs vectors for tool documents
 too. Exact and BM25 retrieval cover all imported text before vector backfill
 finishes.
-The backfill records Ollama's exact model digest. Query embeddings refuse a
-later, different model behind the same tag; use a new model ID and regenerate
-vectors for a deliberate model change.
+The backfill records Ollama's exact model digest and the embedding protocol.
+Nomic RAG vectors use `search_document: ` for stored documents and
+`search_query: ` for queries, as required by the model's
+[usage guide](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5).
+Query embeddings refuse a later, different model behind the same tag or a
+different prefix protocol. Use a new model ID and regenerate vectors for a
+deliberate model or protocol change. If upgrading an older local database whose
+vectors lack these prefixes, delete only that model's rows in
+`kb.document_embeddings` and rerun the backfill; source documents remain
+untouched.
 
 `PWN_AI_KB_WSL_DISTRO` is optional. On Windows it starts a dormant local WSL
 database if the first connection fails; leave it unset for other PostgreSQL

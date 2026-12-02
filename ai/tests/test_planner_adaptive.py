@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from ai.agents.head.planner import HeadPlanner, ObservationHandoff
+from ai.agents.head.contracts import ObjectivePlan
 from ai.agents.feedback.agent import FeedbackAgent
 from ai.agents.implementor.compiler import ImplementorCompiler
 from ai.contracts.schemas import ActionDecision, ExecutionResult, TargetSpec
@@ -57,6 +58,11 @@ def observation(note="head-only memory", decision="continue", next_step="Check t
 
 def ready_response(payload):
     return "The supplied evidence supports this decision.\nStatus: ready\n" + payload
+
+
+def test_head_accepts_null_stop_reason_for_continuing_plan():
+    plan = ObjectivePlan.model_validate(json.loads(observation(stop_reason=None)))
+    assert plan.decision == "continue" and plan.stop_reason == ""
 
 
 def lesson(attempt_id="task-01", outcome="negative", source="model"):

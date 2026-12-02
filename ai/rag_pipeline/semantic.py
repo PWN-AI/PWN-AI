@@ -15,6 +15,9 @@ import numpy as np
 from ai.rag_pipeline.repository import KnowledgeHit, KnowledgeRepository
 
 
+EMBEDDING_PROTOCOL = "nomic-rag-prefix-v1"
+
+
 class OllamaEmbedder:
     def __init__(self, model: str, base_url: str, headers: Mapping[str, str] | None = None,
                  expected_digest: str | None = None):
@@ -47,13 +50,17 @@ class OllamaEmbedder:
             raise ValueError("Ollama embedding model digest differs from PostgreSQL; re-embed with a new model ID")
         self._verified_digest = True
 
-    def embed(self, texts: Sequence[str]) -> np.ndarray:
+    def embed(self, texts: Sequence[str], *, task: str = "document") -> np.ndarray:
         if not texts:
             raise ValueError("At least one text is required")
+        if task not in {"document", "query"}:
+            raise ValueError("Embedding task must be document or query")
         self._verify_model()
+        prefix = "search_document: " if task == "document" else "search_query: "
         request = urllib.request.Request(
             f"{self.base_url}/api/embed",
-            data=json.dumps({"model": self.model, "input": list(texts)}).encode("utf-8"),
+            data=json.dumps({"model": self.model,
+                             "input": [prefix + text for text in texts]}).encode("utf-8"),
             headers=self.headers,
         )
         for attempt in range(3):
@@ -64,10 +71,10 @@ class OllamaEmbedder:
             except urllib.error.HTTPError as exc:
                 if exc.code == 400 and len(texts) > 1:
                     midpoint = len(texts) // 2
-                    return np.vstack((self.embed(texts[:midpoint]),
-                                      self.embed(texts[midpoint:])))
+                    return np.vstack((self.embed(texts[:midpoint], task=task),
+                                      self.embed(texts[midpoint:], task=task)))
                 if exc.code == 400 and len(texts) == 1 and len(texts[0]) > 512:
-                    return self.embed([texts[0][:max(512, len(texts[0]) // 2)]])
+                    return self.embed([texts[0][:max(512, len(texts[0]) // 2)]], task=task)
                 if exc.code not in {429, 502, 503, 504} or attempt == 2:
                     raise
                 time.sleep(2 ** attempt)
@@ -88,8 +95,11 @@ class FaissProjection:
         self.model_id = model_id
         self.embedder = embedder
         self.dimensions = repo.embedding_dimensions(model_id)
+        protocol = repo.embedding_protocol(model_id)
         self.index = faiss.IndexIDMap2(faiss.IndexFlatIP(self.dimensions))
         for batch in repo.iter_embedding_batches(model_id):
+            if protocol != EMBEDDING_PROTOCOL:
+                raise ValueError("PostgreSQL embeddings use an incompatible task-prefix protocol")
             ids = np.asarray([row_id for row_id, _ in batch], dtype=np.int64)
             vectors = np.stack([np.fromstring(value.strip("[]"), sep=",", dtype=np.float32)
                                 for _, value in batch])
@@ -145,7 +155,7 @@ class FaissProjection:
             search_k = min(self.count, search_k * 2)
 
     def search(self, query: str, **kwargs: object) -> list[KnowledgeHit]:
-        vector = self.embedder.embed([query])
+        vector = self.embedder.embed([query], task="query")
         if vector.shape[1] != self.dimensions:
             raise ValueError(f"Embedding model dimension changed from {self.dimensions} to {vector.shape[1]}")
         return self.search_vector(vector[0], **kwargs)
