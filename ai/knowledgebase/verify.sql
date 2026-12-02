@@ -43,6 +43,13 @@ BEGIN
        (SELECT count(*) FROM kb.documents) THEN
         RAISE EXCEPTION 'BM25 statistics are stale';
     END IF;
+    IF EXISTS (
+        SELECT 1 FROM kb.document_embeddings e
+        JOIN kb.embedding_models m USING (model_id)
+        WHERE m.model_digest IS NULL
+    ) THEN
+        RAISE EXCEPTION 'Embeddings exist without a pinned model digest';
+    END IF;
     IF (SELECT count(*) FROM kb.cve_cwes) <>
        (SELECT sum((details->>'weakness_links')::integer) FROM kb.source_imports
         WHERE source_kind = 'nvd_cve') THEN

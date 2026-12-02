@@ -29,6 +29,7 @@ psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/00
 python ai/knowledgebase/sync_sources.py
 python ai/knowledgebase/migrate_tool_docs.py
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/003_bm25.sql
+psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/005_embedding_digest.sql
 sudo -u postgres psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/004_runtime_grants.sql
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/verify.sql
 ```
@@ -55,6 +56,9 @@ The configured model is `nomic-embed-text` (768 dimensions). Run
 vectors in resumable batches. A fresh import needs vectors for tool documents
 too. Exact and BM25 retrieval cover all imported text before vector backfill
 finishes.
+The backfill records Ollama's exact model digest. Query embeddings refuse a
+later, different model behind the same tag; use a new model ID and regenerate
+vectors for a deliberate model change.
 
 `PWN_AI_KB_WSL_DISTRO` is optional. On Windows it starts a dormant local WSL
 database if the first connection fails; leave it unset for other PostgreSQL
@@ -63,7 +67,8 @@ hosts.
 ## Index layout
 
 - CVE/CWE primary keys and `kb.documents.document_id`: exact IDs.
-- `kb.documents.row_id`: stable integer mapping for FAISS candidates.
+- `kb.documents.row_id`: indexed integer mapping for FAISS candidates in the
+  current database snapshot; a source refresh rebuilds the projection.
 - `kb.tool_documents(tool_name,position)`: ordered tool and parameter lookup.
 - `kb.documents.search_tsv` plus `kb.bm25_terms`: GIN candidates and BM25.
 - Trigram GIN on `kb.documents.body`: literal flags, paths, parameters, errors

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -15,14 +16,41 @@ from ai.rag_pipeline.repository import KnowledgeHit, KnowledgeRepository
 
 
 class OllamaEmbedder:
-    def __init__(self, model: str, base_url: str, headers: Mapping[str, str] | None = None):
+    def __init__(self, model: str, base_url: str, headers: Mapping[str, str] | None = None,
+                 expected_digest: str | None = None):
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.headers = {"Content-Type": "application/json", **(headers or {})}
+        self.expected_digest = expected_digest
+        self._verified_digest = False
+
+    def digest(self) -> str:
+        request = urllib.request.Request(f"{self.base_url}/api/tags", headers=self.headers)
+        with urllib.request.urlopen(request, timeout=10) as response:
+            models = json.load(response)["models"]
+        expected_name = self.model if ":" in self.model else f"{self.model}:latest"
+        match = next((item for item in models if item.get("name") == expected_name), None)
+        if match is None:
+            raise LookupError(f"Embedding model {expected_name!r} is not available in Ollama")
+        digest = str(match.get("digest", ""))
+        if not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("Ollama returned an invalid model digest")
+        return digest
+
+    def _verify_model(self) -> None:
+        if self._verified_digest:
+            return
+        if not self.expected_digest:
+            raise ValueError("Embedding model digest is not pinned in PostgreSQL")
+        current = self.digest()
+        if current != self.expected_digest:
+            raise ValueError("Ollama embedding model digest differs from PostgreSQL; re-embed with a new model ID")
+        self._verified_digest = True
 
     def embed(self, texts: Sequence[str]) -> np.ndarray:
         if not texts:
             raise ValueError("At least one text is required")
+        self._verify_model()
         request = urllib.request.Request(
             f"{self.base_url}/api/embed",
             data=json.dumps({"model": self.model, "input": list(texts)}).encode("utf-8"),

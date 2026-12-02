@@ -25,7 +25,7 @@ may add to the implementor's tool execution gate.
 
 ## 3. Semantic FAISS projection
 
-Pin `nomic-embed-text` at 768 dimensions. Store normalized vectors in
+Pin `nomic-embed-text` at 768 dimensions and an Ollama manifest digest. Store normalized vectors in
 pgvector with content-hash validation. Backfill missing NVD/CWE vectors in
 resumable batches and embed new scans/evidence when captured. Build
 `IndexIDMap2(IndexFlatIP)` from database IDs/vectors at startup; fetch the

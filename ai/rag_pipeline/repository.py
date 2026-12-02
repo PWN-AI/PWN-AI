@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Sequence
 from urllib.parse import urlsplit
 
@@ -44,6 +44,7 @@ class KnowledgeHit:
     score_type: str
     tool_name: str | None = None
     category: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 def lexeme_counts(tsvector_text: str) -> dict[str, int]:
@@ -114,6 +115,7 @@ class KnowledgeRepository:
             title=row["title"], body=row["body"], source_url=row["source_url"],
             tool_name=row.get("tool_name"), category=row.get("category"),
             score=float(score), score_type=score_type,
+            metadata=row.get("metadata") or {},
         )
 
     def tool_documents(self, tool_name: str) -> list[KnowledgeHit]:
@@ -160,6 +162,13 @@ class KnowledgeRepository:
         if row is None:
             raise LookupError(f"Embedding model {model_id!r} is not registered")
         return int(row["dimensions"])
+
+    def model_digest(self, model_id: str) -> str | None:
+        row = self.conn.execute("SELECT model_digest FROM kb.embedding_models WHERE model_id = %s",
+                                (model_id,)).fetchone()
+        if row is None:
+            raise LookupError(f"Embedding model {model_id!r} is not registered")
+        return row["model_digest"]
 
     def iter_embedding_batches(self, model_id: str, batch_size: int = 512):
         """Stream rows so a large NVD index does not duplicate all vectors in RAM."""

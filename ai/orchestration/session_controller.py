@@ -116,7 +116,8 @@ def run_session(args: argparse.Namespace) -> SessionState:
         try:
             knowledge_repo = KnowledgeRepository()
             count = knowledge_repo.require_ready()
-            embedder = OllamaEmbedder(embedding_model, ollama_base_url, ollama_headers)
+            embedder = OllamaEmbedder(embedding_model, ollama_base_url, ollama_headers,
+                                      expected_digest=knowledge_repo.model_digest(embedding_model))
             projection = FaissProjection(knowledge_repo, embedding_model, embedder)
             retriever = ToolRetriever(knowledge_repo, projection,
                                       target_scope=scope_from_target(target_payload))

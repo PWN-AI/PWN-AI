@@ -26,11 +26,23 @@ def backfill(conn: psycopg.Connection, embedder: OllamaEmbedder,
              max_documents: int | None = None) -> int:
     if batch_size < 1 or not 1 <= workers <= 16 or not set(source_kinds).issubset(SOURCE_KINDS):
         raise ValueError("Invalid batch size or source kind")
-    model = conn.execute("SELECT dimensions FROM kb.embedding_models WHERE model_id = %s",
+    model = conn.execute("SELECT dimensions, model_digest FROM kb.embedding_models WHERE model_id = %s",
                          (embedder.model,)).fetchone()
     if model is None:
         raise LookupError(f"Register embedding model {embedder.model!r} in kb.embedding_models first")
     dimension = int(model[0])
+    current_digest = embedder.digest()
+    if model[1] and model[1] != current_digest:
+        raise ValueError("Ollama model digest changed; choose a new model ID before backfilling")
+    if not model[1]:
+        existing = conn.execute("SELECT count(*) FROM kb.document_embeddings WHERE model_id = %s",
+                                (embedder.model,)).fetchone()[0]
+        if existing:
+            raise ValueError("Existing embeddings lack a pinned model digest")
+        conn.execute("UPDATE kb.embedding_models SET model_digest = %s WHERE model_id = %s",
+                     (current_digest, embedder.model))
+    embedder.expected_digest = current_digest
+    embedder._verified_digest = True
     last_id, count = 0, 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while True:

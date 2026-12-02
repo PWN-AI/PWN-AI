@@ -32,6 +32,7 @@ def test_full_controller_executes_two_observed_actions_and_writes_the_report(tmp
     monkeypatch.setattr(controller, "build_ollama_clients", lambda path: (HeadProtocolFixture(head), impl, cfg))
     class Repo:
         def require_ready(self): return 23
+        def model_digest(self, model): return "0" * 64
         def close(self): pass
     class FixtureRetriever(Retriever):
         def retrieve_knowledge_result(self, *args, **kwargs):

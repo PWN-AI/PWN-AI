@@ -165,8 +165,14 @@ class ToolRetriever:
             raise LookupError(f"No knowledgebase match for: {query}")
         parts = [f"=== Knowledgebase Results ({len(hits)}) ==="]
         for i, hit in enumerate(hits, 1):
+            status = hit.metadata.get("status")
+            version = hit.metadata.get("version") or ("NVD JSON 2.0" if hit.source_kind == "nvd_cve" else None)
+            provenance = " | ".join(part for part in (
+                f"ID: {hit.source_id}", f"Source: {hit.source_url}",
+                f"Version: {version}" if version else "",
+                f"Status: {status}" if status else "", f"Match: {hit.score_type}") if part)
             parts.extend((f"\n--- Result {i}: {hit.title} [{hit.source_kind}] ---",
-                          f"ID: {hit.source_id} | Source: {hit.source_url} | Match: {hit.score_type}",
+                          provenance,
                           hit.body[:6000]))
         parts.append("\n=== End Knowledgebase Results ===")
         # Background sources must never authorize a tool action.

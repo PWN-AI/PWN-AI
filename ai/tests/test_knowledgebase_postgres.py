@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ai.config.env_loader import load_project_env
+from ai.contracts.schemas import Finding
 from ai.orchestration.langgraph_flow import build_phase1_graph
 from ai.rag_pipeline.repository import KnowledgeRepository, scope_from_target
 from ai.rag_pipeline.retriever import ToolRetriever
@@ -31,8 +32,12 @@ def test_postgres_exact_ids_tool_docs_bm25_and_faiss(repo):
     assert repo.exact_search("CVE-2021-44228")[0].source_id == "CVE-2021-44228"
     assert repo.exact_search("CWE-79")[0].source_id == "CWE-79"
     retriever = ToolRetriever(repo)
+    assert "Status: Analyzed" in retriever.retrieve_knowledge_result(
+        "CVE-2021-44228", exact_only=True).text
     tool = retriever.retrieve_all_for_tool_result("nuclei_xss")
     assert tool.tools == ("nuclei_xss",) and "nuclei" in tool.text.lower()
+    args = retriever.retrieve_for_tool_result("sql_injection", "--batch flag")
+    assert args.tools == ("sql_injection",) and "--batch" in args.text
     assert retriever._bm25("SQL injection", source_kinds=["nvd_cve"])
     public = repo.conn.execute("""
         SELECT d.document_id, e.embedding::text AS embedding
@@ -65,10 +70,14 @@ def test_full_agent_graph_uses_database_docs_and_captures_exact_evidence(repo, t
     retriever = ToolRetriever(repo, target_scope=scope)
     output = "FLAG{kb-integration} /admin/config.php SQLSTATE[23000] id=1' OR 1=1-- token_%x"
     runner = Runner({"stdout": output})
+    class FindingAnalyzer:
+        def analyze(self, request, result):
+            return [Finding(finding_id="kb-integration", tool_name=request.tool_name,
+                            title="Observed integration evidence", evidence="EVIDENCE_MARKER_123")]
     graph = build_phase1_graph(
         planner=planner(HeadLLM(observation())), feedback=reviewer(),
         implementor=compiler(LLM(RETRIEVE, final(), returned()), retriever),
-        action_filter=Approver(), run_manager=runner, analyzer=Analyzer(),
+        action_filter=Approver(), run_manager=runner, analyzer=FindingAnalyzer(),
         reporter=Reporter(), knowledge_repository=repo,
     ).compile()
     with pytest.raises(RollbackFixture):
@@ -88,6 +97,9 @@ def test_full_agent_graph_uses_database_docs_and_captures_exact_evidence(repo, t
                                          target_scope=scope)
             background = retriever.retrieve_knowledge_result("FLAG{kb-integration}", exact_only=True)
             assert background.tools == () and "FLAG{kb-integration}" in background.text
+            evidence = repo.exact_search("EVIDENCE_MARKER_123", source_kinds=["evidence"],
+                                         target_scope=scope)
+            assert len(evidence) == 1 and evidence[0].source_kind == "evidence"
             raise RollbackFixture()
 
 
