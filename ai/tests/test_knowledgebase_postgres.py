@@ -85,11 +85,12 @@ def test_postgres_exact_ids_tool_docs_bm25_faiss_and_pgvector(repo, monkeypatch)
                                  source_kinds=["mitre_cwe"], top_k=3)
     assert cwe_hits[0].document_id == "CWE-79"
     fallback = ToolRetriever(repo, projection)
-    monkeypatch.setattr(projection, "search", lambda *args, **kwargs: (_ for _ in ()).throw(
-        RuntimeError("forced FAISS failure")))
-    assert fallback._semantic_search("Find SQL injection with sqlmap batch detection flags",
-                                     source_kinds=["tool_doc"], top_k=3)[0].document_id.startswith(
-                                         "tool:sql_injection:")
+    with monkeypatch.context() as forced:
+        forced.setattr(projection, "search", lambda *args, **kwargs: (_ for _ in ()).throw(
+            RuntimeError("forced FAISS failure")))
+        assert fallback._semantic_search("Find SQL injection with sqlmap batch detection flags",
+                                         source_kinds=["tool_doc"], top_k=3)[0].document_id.startswith(
+                                             "tool:sql_injection:")
     logged = repo.conn.execute("""
         SELECT query_length, retrieval_mode, result_document_ids FROM kb.retrieval_logs
         WHERE query_sha256 = %s ORDER BY retrieval_id DESC LIMIT 1
@@ -101,6 +102,37 @@ def test_postgres_exact_ids_tool_docs_bm25_faiss_and_pgvector(repo, monkeypatch)
         public_vector = [float(value) for value in public["embedding"].strip("[]").split(",")]
         public_hits = projection.search_vector(public_vector, source_kinds=["nvd_cve"], top_k=1)
         assert public_hits[0].document_id == public["document_id"]
+
+    class RollbackFixture(Exception):
+        pass
+
+    scope = scope_from_target({"url": URL})
+    with pytest.raises(RollbackFixture):
+        with repo.conn.transaction():
+            texts = {
+                "scan": "Observed SQLSTATE syntax error while checking the id parameter",
+                "evidence": "Finding evidence: the id parameter produced SQLSTATE syntax error",
+            }
+            for kind, body in texts.items():
+                document_id = repo.add_runtime_document(
+                    kind=kind, session_id="semantic-fixture", target_scope=scope,
+                    task_id=kind, title=f"{kind} fixture", body=body,
+                    source_ref=f"pwnai://fixture/{kind}")
+                embedding = embedder.embed([body], task="document")[0]
+                row_id = repo.upsert_embedding(document_id, "nomic-embed-text", embedding)
+                projection.add_vector(row_id, embedding, source_kind=kind)
+                semantic = projection.search("SQLSTATE error in id parameter",
+                                             source_kinds=[kind], target_scope=scope, top_k=1)
+                assert semantic[0].document_id == document_id
+                assert not projection.search_vector(embedding, source_kinds=[kind],
+                                                    target_scope="https://other.invalid:443", top_k=1)
+                assert repo.vector_search("nomic-embed-text", embedding,
+                                          source_kinds=[kind], target_scope=scope,
+                                          limit=1)[0].document_id == document_id
+                assert not repo.vector_search("nomic-embed-text", embedding,
+                                              source_kinds=[kind],
+                                              target_scope="https://other.invalid:443", limit=1)
+            raise RollbackFixture()
 
 
 def test_database_tool_docs_match_migration_seed_in_order(repo):
