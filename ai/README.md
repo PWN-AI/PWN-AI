@@ -67,10 +67,9 @@ Model and runtime config:
   `ai/knowledgebase/RAG_MIGRATION_PLAN.md`
 
 The runner requires a PostgreSQL knowledgebase connection through
-`PWN_AI_KB_DSN` in the ignored repo-root `.env`. Its FAISS index is rebuilt
-in memory from pgvector rows. `PWN_AI_OLLAMA_URL` and `PWN_AI_EMBED_URL`
-can point the chat and embedding roles at a local Ollama server; exact and BM25 search remain usable while that server is
-offline. Follow the knowledgebase setup instructions before starting a run.
+`PWN_AI_KB_DSN` in the ignored repo-root `.env`. Session retrieval uses exact
+lookup and BM25 keyword search. Embedding backfill is a separate offline task.
+Follow the knowledgebase setup instructions before starting a run.
 
 Choose provider per role in config:
 
@@ -84,8 +83,6 @@ models:
     provider: "local"       # independently configurable
     model: "your-review-model"
     temperature: 0.1
-  embedding:
-    provider: "local"       # or "cloud"
 ```
 
 `models.feedback` can override model, provider, temperature, reasoning, and context size.

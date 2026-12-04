@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import uuid
 from pathlib import Path
 from typing import Any, Dict
@@ -17,9 +16,8 @@ from ai.execution.run_manager import RunManager
 from ai.llm.ollama_client import build_feedback_client, build_ollama_clients, resolve_model_config, resolve_model_connection
 from ai.orchestration.langgraph_flow import build_phase1_graph
 from ai.orchestration.state import SessionState
-from ai.rag_pipeline.repository import KnowledgeRepository, scope_from_target
+from ai.rag_pipeline.repository import KnowledgeRepository
 from ai.rag_pipeline.retriever import ToolRetriever
-from ai.rag_pipeline.semantic import FaissProjection, OllamaEmbedder, PgvectorProjection
 from ai.reporting.report_generator import ReportGenerator
 from ai.safety.action_filter import ActionFilter
 
@@ -104,29 +102,12 @@ def run_session(args: argparse.Namespace) -> SessionState:
     target_payload = _build_target(args)
 
     if rag_enabled:
-        embed_conn = resolve_model_connection(cfg, "embedding")
-        ollama_base_url = os.environ.get("PWN_AI_EMBED_URL", embed_conn["base_url"])
-        ollama_headers = embed_conn.get("headers", {})
-        embedding_model = cfg.get("models", {}).get("embedding", {}).get("model", "nomic-embed-text")
-        print(
-            f"[RAG] embedding provider: {embed_conn['provider']} | "
-            f"base_url: {ollama_base_url} | model: {embedding_model}"
-        )
-
         try:
             knowledge_repo = KnowledgeRepository()
             count = knowledge_repo.require_ready()
-            embedder = OllamaEmbedder(embedding_model, ollama_base_url, ollama_headers,
-                                      expected_digest=knowledge_repo.model_digest(embedding_model))
-            try:
-                projection = FaissProjection(knowledge_repo, embedding_model, embedder)
-            except (RuntimeError, MemoryError) as exc:
-                print(f"[RAG] FAISS build unavailable; using pgvector search: {exc}", flush=True)
-                projection = PgvectorProjection(knowledge_repo, embedding_model, embedder)
-            retriever = ToolRetriever(knowledge_repo, projection,
-                                      target_scope=scope_from_target(target_payload))
-            print(f"[RAG] PostgreSQL ready ({count} tool docs, {projection.count} "
-                  f"{getattr(projection, 'engine', 'faiss')} vectors available).")
+            # Leave target scope unset so archived session evidence is excluded.
+            retriever = ToolRetriever(knowledge_repo)
+            print(f"[RAG] PostgreSQL ready ({count} tool docs, exact and keyword search).")
         except Exception as exc:
             if knowledge_repo is not None:
                 knowledge_repo.close()
@@ -168,9 +149,6 @@ def run_session(args: argparse.Namespace) -> SessionState:
         run_manager=run_manager,
         analyzer=analyzer,
         reporter=reporter,
-        knowledge_repository=knowledge_repo,
-        knowledge_embedder=embedder,
-        semantic_projection=projection,
     ).compile()
 
     runtime_cfg = cfg.get("runtime", {})
@@ -264,7 +242,7 @@ def run_session(args: argparse.Namespace) -> SessionState:
         try:
             initial_state["knowledgebase_context"] = retriever.retrieve_knowledge_result(
                 args.goal, top_k=3,
-                source_kinds=["nvd_cve", "mitre_cwe", "scan", "evidence"]).text[:9000]
+                source_kinds=["nvd_cve", "mitre_cwe"]).text[:9000]
         except LookupError:
             pass
         # Four graph nodes per actual action, plus planning/return/feedback for each objective.

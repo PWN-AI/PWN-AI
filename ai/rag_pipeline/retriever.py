@@ -187,6 +187,8 @@ class ToolRetriever:
         self._ensure_ready()
         if not isinstance(self.store, KnowledgeRepository):
             raise RuntimeError("General knowledge requires a PostgreSQL repository")
+        if source_kinds is None:
+            source_kinds = ("nvd_cve", "mitre_cwe", "tool_doc")
         exact = self.store.exact_search(query, target_scope=self.target_scope,
                                         source_kinds=source_kinds, limit=top_k)
         lexical = [] if exact_only else self._bm25(query, source_kinds=source_kinds, top_k=top_k)

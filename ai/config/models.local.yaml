@@ -19,22 +19,22 @@ ollama:
 models:
   head:
     # Choose per-role provider: local | cloud
-    provider: "local"
-    model: "qwen3.5:4b"
+    provider: "cloud"
+    model: "GPT_OSS 120B"
     temperature: 0.2 #original 0.2
     # change the reasoning to true/false for wanted models (especially qwen and deepseek)
     reasoning: false 
     num_ctx: 16384 #32768
   implementor:
-    provider: "local"
-    model: "qwen3.5:4b"
+    provider: "cloud"
+    model: "GPT_OSS 120B"
     temperature: 0.1
     reasoning: false
     num_ctx: 16384 #32768
   feedback:
     # Independent role; start with the same underlying model as the head.
-    provider: "local"
-    model: "qwen3.5:4b"
+    provider: "cloud"
+    model: "GPT_OSS 120B"
     temperature: 0.1
     reasoning: false
     num_ctx: 16384 #32768
@@ -51,7 +51,7 @@ runtime:
   max_replans: 8
   # The head delegates one objective; the implementor may take several real actions.
   max_actions_per_objective: 3
-  max_consecutive_failures: 2
+  max_consecutive_failures: 3
   objective_timeout_seconds: 600
   head_thinking_rounds: 3
   feedback_validation_retries: 1

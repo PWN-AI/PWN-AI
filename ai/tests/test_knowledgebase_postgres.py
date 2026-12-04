@@ -223,9 +223,8 @@ def test_full_agent_graph_uses_database_docs_and_captures_exact_evidence(repo, t
             raise RollbackFixture()
 
 
-@pytest.mark.parametrize("force_faiss_failure", [False, True])
 def test_controller_boots_real_postgres_and_runs_scripted_session(
-        repo, tmp_path, monkeypatch, force_faiss_failure):
+        repo, tmp_path, monkeypatch):
     import yaml
     import ai.orchestration.session_controller as controller
 
@@ -243,10 +242,6 @@ def test_controller_boots_real_postgres_and_runs_scripted_session(
     monkeypatch.setattr(controller, "RunManager", lambda **kwargs: runner)
     monkeypatch.setattr(controller, "ActionFilter", lambda **kwargs: Approver())
     monkeypatch.setattr(controller, "KnowledgeRepository", lambda: repo)
-    if force_faiss_failure:
-        def unavailable(*args):
-            raise RuntimeError("FAISS unavailable in fixture")
-        monkeypatch.setattr(controller, "FaissProjection", unavailable)
     original_close = repo.close
     repo.close = lambda: None
     try:
@@ -262,12 +257,7 @@ def test_controller_boots_real_postgres_and_runs_scripted_session(
                 assert state["head_iterations"][0]["implementor_steps"][0]["retrieved_tools"] == ["nuclei_xss"]
                 hits = repo.exact_search("FLAG{runner-kb}", source_kinds=["scan"],
                                          target_scope=scope_from_target({"url": URL}))
-                assert len(hits) == 1
-                count = repo.conn.execute("""
-                    SELECT count(*) AS n FROM kb.document_embeddings
-                    WHERE document_id = %s AND model_id = 'nomic-embed-text'
-                """, (hits[0].document_id,)).fetchone()["n"]
-                assert count == 1
+                assert hits == []
                 raise RollbackFixture()
     finally:
         repo.close = original_close

@@ -17,14 +17,13 @@ def test_new_flag_and_legacy_alias_map_to_the_objective_action_budget():
 
 
 def test_full_controller_executes_two_observed_actions_and_writes_the_report(tmp_path, monkeypatch):
-    from types import SimpleNamespace
     import ai.orchestration.session_controller as controller
     from ai.tests.test_planner_adaptive import (
         Approver, HeadLLM, HeadProtocolFixture, FeedbackLLM, LLM, RETRIEVE, Retriever, Runner, final, observation, returned,
     )
     head = HeadLLM(observation())
     impl = LLM(RETRIEVE, final(), final("task-02", "other"), returned(ids=("task-01", "task-02")))
-    cfg = {"models": {role: {"model": "fixture", "provider": "local"} for role in ("head", "implementor", "embedding")},
+    cfg = {"models": {role: {"model": "fixture", "provider": "local"} for role in ("head", "implementor")},
            "runtime": {"max_tasks": 4, "max_replans": 0, "objective_timeout_seconds": 30},
            "rag": {"enabled": True}}
     runner = Runner()
@@ -32,13 +31,11 @@ def test_full_controller_executes_two_observed_actions_and_writes_the_report(tmp
     monkeypatch.setattr(controller, "build_ollama_clients", lambda path: (HeadProtocolFixture(head), impl, cfg))
     class Repo:
         def require_ready(self): return 23
-        def model_digest(self, model): return "0" * 64
         def close(self): pass
     class FixtureRetriever(Retriever):
         def retrieve_knowledge_result(self, *args, **kwargs):
             raise LookupError("No prior knowledge in fixture")
     monkeypatch.setattr(controller, "KnowledgeRepository", Repo)
-    monkeypatch.setattr(controller, "FaissProjection", lambda *args: SimpleNamespace(count=1))
     monkeypatch.setattr(controller, "ToolRetriever", lambda *args, **kwargs: FixtureRetriever())
     monkeypatch.setattr(controller, "RunManager", lambda **kwargs: runner)
     monkeypatch.setattr(controller, "ActionFilter", lambda **kwargs: Approver())
