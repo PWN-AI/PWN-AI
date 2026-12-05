@@ -143,6 +143,15 @@ def test_postgres_exact_ids_tool_docs_bm25_faiss_and_pgvector(repo, monkeypatch)
                 assert not repo.vector_search(model_id, embedding,
                                               source_kinds=[kind],
                                               target_scope="https://other.invalid:443", limit=1)
+                current_session = ToolRetriever(repo, projection, target_scope=scope)
+                retrieved = current_session.retrieve_knowledge_result(
+                    "SQLSTATE error in id parameter", source_kinds=[kind])
+                assert texts[kind] in retrieved.text and retrieved.tools == ()
+                other_target = ToolRetriever(
+                    repo, projection, target_scope="https://other.invalid:443")
+                with pytest.raises(LookupError):
+                    other_target.retrieve_knowledge_result(
+                        "SQLSTATE error in id parameter", source_kinds=[kind])
             raise RollbackFixture()
 
 
