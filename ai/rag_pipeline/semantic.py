@@ -2,85 +2,93 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
-import re
 import time
-import urllib.error
-import urllib.request
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Protocol, Sequence
 
 import faiss
 import numpy as np
+import requests
 
+from ai.llm.openai_client import resolve_model_config, resolve_model_connection
 from ai.rag_pipeline.repository import KnowledgeHit, KnowledgeRepository
 
 
-EMBEDDING_PROTOCOL = "nomic-rag-prefix-v1"
+EMBEDDING_PROTOCOL = "cohere-v2-search-v1"
 
 
-class OllamaEmbedder:
-    def __init__(self, model: str, base_url: str, headers: Mapping[str, str] | None = None,
-                 expected_digest: str | None = None):
+class EmbeddingClient(Protocol):
+    model: str
+    model_id: str
+    dimensions: int
+    protocol: str
+
+    def digest(self) -> str: ...
+    def embed(self, texts: Sequence[str], *, task: str = "document") -> np.ndarray: ...
+
+
+class CohereEmbedder:
+    """Task-aware remote embeddings for document and query retrieval."""
+
+    protocol = EMBEDDING_PROTOCOL
+
+    def __init__(self, model: str, model_id: str, dimensions: int, endpoint: str,
+                 api_key: str, expected_digest: str | None = None,
+                 max_attempts: int = 3):
+        if not model or not model_id or dimensions < 1 or not api_key or not 1 <= max_attempts <= 20:
+            raise ValueError("Embedding model, ID, dimensions and API key are required")
         self.model = model
-        self.base_url = base_url.rstrip("/")
-        self.headers = {"Content-Type": "application/json", **(headers or {})}
+        self.model_id = model_id
+        self.dimensions = dimensions
+        self.endpoint = endpoint
+        self._headers = {"Authorization": f"Bearer {api_key}"}
         self.expected_digest = expected_digest
-        self._verified_digest = False
+        self.max_attempts = max_attempts
 
     def digest(self) -> str:
-        request = urllib.request.Request(f"{self.base_url}/api/tags", headers=self.headers)
-        with urllib.request.urlopen(request, timeout=10) as response:
-            models = json.load(response)["models"]
-        expected_name = self.model if ":" in self.model else f"{self.model}:latest"
-        match = next((item for item in models if item.get("name") == expected_name), None)
-        if match is None:
-            raise LookupError(f"Embedding model {expected_name!r} is not available in Ollama")
-        digest = str(match.get("digest", ""))
-        if not re.fullmatch(r"[a-f0-9]{64}", digest):
-            raise ValueError("Ollama returned an invalid model digest")
-        return digest
-
-    def _verify_model(self) -> None:
-        if self._verified_digest:
-            return
-        if not self.expected_digest:
-            raise ValueError("Embedding model digest is not pinned in PostgreSQL")
-        current = self.digest()
-        if current != self.expected_digest:
-            raise ValueError("Ollama embedding model digest differs from PostgreSQL; re-embed with a new model ID")
-        self._verified_digest = True
+        # The provider does not expose a weight digest. Pin the versioned model
+        # name and task protocol as a configuration fingerprint instead.
+        contract = f"cohere|{self.endpoint}|{self.model}|{self.dimensions}|{self.protocol}"
+        return hashlib.sha256(contract.encode("utf-8")).hexdigest()
 
     def embed(self, texts: Sequence[str], *, task: str = "document") -> np.ndarray:
         if not texts:
             raise ValueError("At least one text is required")
         if task not in {"document", "query"}:
             raise ValueError("Embedding task must be document or query")
-        self._verify_model()
-        prefix = "search_document: " if task == "document" else "search_query: "
-        request = urllib.request.Request(
-            f"{self.base_url}/api/embed",
-            data=json.dumps({"model": self.model,
-                             "input": [prefix + text for text in texts]}).encode("utf-8"),
-            headers=self.headers,
-        )
-        for attempt in range(3):
+        if self.expected_digest and self.digest() != self.expected_digest:
+            raise ValueError("Embedding configuration differs from PostgreSQL; use a new model ID")
+        if len(texts) > 96:
+            return np.vstack([self.embed(texts[index:index + 96], task=task)
+                              for index in range(0, len(texts), 96)])
+        payload = {
+            "model": self.model, "texts": list(texts),
+            "input_type": "search_document" if task == "document" else "search_query",
+            "output_dimension": self.dimensions, "embedding_types": ["float"],
+        }
+        for attempt in range(self.max_attempts):
             try:
-                with urllib.request.urlopen(request, timeout=120) as response:
-                    result = json.load(response)
-                break
-            except urllib.error.HTTPError as exc:
-                if exc.code == 400 and len(texts) > 1:
-                    midpoint = len(texts) // 2
-                    return np.vstack((self.embed(texts[:midpoint], task=task),
-                                      self.embed(texts[midpoint:], task=task)))
-                if exc.code == 400 and len(texts) == 1 and len(texts[0]) > 512:
-                    return self.embed([texts[0][:max(512, len(texts[0]) // 2)]], task=task)
-                if exc.code not in {429, 502, 503, 504} or attempt == 2:
+                response = requests.post(self.endpoint, json=payload, headers=self._headers,
+                                         timeout=120)
+            except requests.RequestException:
+                if attempt == self.max_attempts - 1:
                     raise
-                time.sleep(2 ** attempt)
-        vectors = np.asarray(result["embeddings"], dtype=np.float32)
-        if vectors.ndim != 2 or vectors.shape[0] != len(texts) or not np.isfinite(vectors).all():
+                time.sleep(min(30, 2 ** attempt))
+                continue
+            if response.status_code == 429 or response.status_code in {502, 503, 504}:
+                if attempt == self.max_attempts - 1:
+                    detail = response.json().get("message", "") if "json" in response.headers.get("content-type", "") else ""
+                    raise RuntimeError(f"Embedding API unavailable (HTTP {response.status_code}): {str(detail)[:160]}")
+                retry_after = response.headers.get("Retry-After", "")
+                delay = float(retry_after) if retry_after.isdigit() else 2 ** attempt
+                time.sleep(min(60, delay))
+                continue
+            if not response.ok:
+                raise RuntimeError(f"Embedding API rejected the request (HTTP {response.status_code})")
+            result = response.json()
+            break
+        vectors = np.asarray(result["embeddings"]["float"], dtype=np.float32)
+        if vectors.shape != (len(texts), self.dimensions) or not np.isfinite(vectors).all():
             raise ValueError("Embedding provider returned invalid vectors")
         norms = np.linalg.norm(vectors, axis=1, keepdims=True)
         if np.any(norms == 0):
@@ -88,17 +96,42 @@ class OllamaEmbedder:
         return vectors / norms
 
 
+def embedder_from_config(cfg: Mapping[str, Any],
+                         expected_digest: str | None = None,
+                         bulk: bool = False) -> CohereEmbedder:
+    model_cfg = resolve_model_config(cfg, "embedding")
+    connection = resolve_model_connection(cfg, "embedding")
+    if model_cfg.get("api_style") != "cohere_v2":
+        raise ValueError("The configured embedding provider must support task-aware search")
+    provider_cfg = cfg["providers"][connection["provider"]]
+    endpoint = str(provider_cfg.get("embedding_url", "")).strip()
+    if not endpoint.startswith(("https://", "http://")):
+        raise ValueError("Embedding provider requires embedding_url")
+    return CohereEmbedder(
+        model=str(model_cfg["model"]), model_id=str(model_cfg["model_id"]),
+        dimensions=int(model_cfg["dimensions"]), endpoint=endpoint,
+        api_key=connection["api_key"], expected_digest=expected_digest,
+        max_attempts=12 if bulk else 3)
+
+
 class FaissProjection:
     """Rebuildable, in-memory semantic index. No FAISS files are read or written."""
 
     engine = "faiss"
 
-    def __init__(self, repo: KnowledgeRepository, model_id: str, embedder: OllamaEmbedder):
+    def __init__(self, repo: KnowledgeRepository, model_id: str,
+                 embedder: EmbeddingClient | None):
         self.repo = repo
         self.model_id = model_id
         self.embedder = embedder
         self.dimensions = repo.embedding_dimensions(model_id)
         protocol = repo.embedding_protocol(model_id)
+        if not protocol:
+            raise ValueError("PostgreSQL embedding protocol is not pinned")
+        if embedder is not None and (
+            protocol != embedder.protocol or repo.model_digest(model_id) != embedder.digest()
+        ):
+            raise ValueError("PostgreSQL embeddings do not match the configured provider")
         self.index = faiss.IndexIDMap2(faiss.IndexFlatIP(self.dimensions))
         self.kind_indexes = {kind: faiss.IndexIDMap2(faiss.IndexFlatIP(self.dimensions))
                              for kind in ("tool_doc", "mitre_cwe", "scan", "evidence")}
@@ -106,8 +139,6 @@ class FaissProjection:
         corpus_digest = hashlib.sha256()
         source_counts: dict[str, int] = {}
         for batch in repo.iter_embedding_batches(model_id):
-            if protocol != EMBEDDING_PROTOCOL:
-                raise ValueError("PostgreSQL embeddings use an incompatible task-prefix protocol")
             ids = np.asarray([row_id for row_id, _, _, _ in batch], dtype=np.int64)
             vectors = np.stack([np.fromstring(value.strip("[]"), sep=",", dtype=np.float32)
                                 for _, _, _, value in batch])
@@ -198,6 +229,8 @@ class FaissProjection:
             search_k = min(search_index.ntotal, search_k * 2)
 
     def search(self, query: str, **kwargs: object) -> list[KnowledgeHit]:
+        if self.embedder is None:
+            raise RuntimeError("Semantic query encoder is not configured")
         vector = self.embedder.embed([query], task="query")
         if vector.shape[1] != self.dimensions:
             raise ValueError(f"Embedding model dimension changed from {self.dimensions} to {vector.shape[1]}")
@@ -209,13 +242,15 @@ class PgvectorProjection:
 
     engine = "pgvector"
 
-    def __init__(self, repo: KnowledgeRepository, model_id: str, embedder: OllamaEmbedder):
+    def __init__(self, repo: KnowledgeRepository, model_id: str,
+                 embedder: EmbeddingClient):
         self.repo = repo
         self.model_id = model_id
         self.embedder = embedder
         self.dimensions = repo.embedding_dimensions(model_id)
-        if repo.embedding_protocol(model_id) != EMBEDDING_PROTOCOL:
-            raise ValueError("PostgreSQL embeddings use an incompatible task-prefix protocol")
+        if (repo.embedding_protocol(model_id) != embedder.protocol
+                or repo.model_digest(model_id) != embedder.digest()):
+            raise ValueError("PostgreSQL embeddings do not match the configured provider")
         row = repo.conn.execute("""
             SELECT count(*) AS n FROM kb.document_embeddings e
             JOIN kb.documents d USING (document_id)

@@ -23,17 +23,10 @@ export interface ChatResponse {
   createdAt: number;
 }
 
-export interface OllamaModel {
+export interface ConfiguredModel {
   name: string;
   role: string;
   provider: string;
-}
-
-export interface ProviderConfig {
-  activeProvider: string;
-  fallbackProvider: string;
-  availableProviders: string[];
-  roles: Record<string, string>;
 }
 
 export interface AuthPayload {
@@ -71,7 +64,7 @@ export interface SessionParams {
   crawlDepth?: number;         // default: 2, range 0-3
   
   // Runtime options
-  config?: string;             // default: "ai/config/models.local.yaml"
+  config?: string;             // default: "ai/config/models.yaml"
   outputDir?: string;          // default: "artifacts/phase1"
   autoApprove?: boolean;       // default: false
   printFinalState?: boolean;   // default: false

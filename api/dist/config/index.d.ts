@@ -3,8 +3,6 @@ export declare const config: {
     nodeEnv: string;
     jwtSecret: string;
     jwtExpiresIn: string;
-    ollamaBaseUrl: string;
-    ollamaModel: string;
     pythonPath: string;
 };
 export default config;

@@ -17,25 +17,37 @@ def test_new_flag_and_legacy_alias_map_to_the_objective_action_budget():
 
 
 def test_full_controller_executes_two_observed_actions_and_writes_the_report(tmp_path, monkeypatch):
+    from types import SimpleNamespace
     import ai.orchestration.session_controller as controller
     from ai.tests.test_planner_adaptive import (
         Approver, HeadLLM, HeadProtocolFixture, FeedbackLLM, LLM, RETRIEVE, Retriever, Runner, final, observation, returned,
     )
     head = HeadLLM(observation())
     impl = LLM(RETRIEVE, final(), final("task-02", "other"), returned(ids=("task-01", "task-02")))
-    cfg = {"models": {role: {"model": "fixture", "provider": "local"} for role in ("head", "implementor")},
+    cfg = {"providers": {"cohere": {"base_url": "https://fixture.invalid/v1",
+                                    "api_key_env": "PWN_AI_TEST_KEY"}},
+           "models": {role: {"model": "fixture", "provider": "cohere"} for role in ("head", "implementor", "embedding")},
            "runtime": {"max_tasks": 4, "max_replans": 0, "objective_timeout_seconds": 30},
            "rag": {"enabled": True}}
+    cfg["models"]["embedding"]["model_id"] = "fixture"
+    monkeypatch.setenv("PWN_AI_TEST_KEY", "fixture")
     runner = Runner()
     monkeypatch.setattr(controller, "build_feedback_client", lambda cfg: FeedbackLLM())
-    monkeypatch.setattr(controller, "build_ollama_clients", lambda path: (HeadProtocolFixture(head), impl, cfg))
+    monkeypatch.setattr(controller, "build_chat_clients", lambda path: (HeadProtocolFixture(head), impl, cfg))
+    monkeypatch.setattr(controller, "embedder_from_config",
+                        lambda config, expected_digest=None: SimpleNamespace(
+                            model="fixture", model_id="fixture"))
     class Repo:
         def require_ready(self): return 23
+        def model_digest(self, model): return "0" * 64
+        def embedded_count(self, model, kind): return 23
+        def document_count(self, kind): return 23
         def close(self): pass
     class FixtureRetriever(Retriever):
         def retrieve_knowledge_result(self, *args, **kwargs):
             raise LookupError("No prior knowledge in fixture")
     monkeypatch.setattr(controller, "KnowledgeRepository", Repo)
+    monkeypatch.setattr(controller, "FaissProjection", lambda *args: SimpleNamespace(count=1))
     monkeypatch.setattr(controller, "ToolRetriever", lambda *args, **kwargs: FixtureRetriever())
     monkeypatch.setattr(controller, "RunManager", lambda **kwargs: runner)
     monkeypatch.setattr(controller, "ActionFilter", lambda **kwargs: Approver())

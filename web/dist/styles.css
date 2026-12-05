@@ -184,7 +184,6 @@ html[data-theme="dark"] .nav-link--active {
 .ghost-button,
 .primary-button,
 .tab-button,
-.provider-pill,
 .user-chip {
   border: 0;
   font-size: 0.875rem;
@@ -193,8 +192,7 @@ html[data-theme="dark"] .nav-link--active {
 
 .ghost-button:disabled,
 .primary-button:disabled,
-.tab-button:disabled,
-.provider-pill:disabled {
+.tab-button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -263,9 +261,8 @@ html[data-theme="dark"] .primary-button {
   color: #0c1220;
 }
 
-/* ── Tabs & Pills ── */
-.tab-button,
-.provider-pill {
+/* ── Tabs ── */
+.tab-button {
   padding: 6px 14px;
   border-radius: 8px;
   background: transparent;
@@ -273,13 +270,11 @@ html[data-theme="dark"] .primary-button {
   font-weight: 500;
 }
 
-.tab-button:hover:not(:disabled),
-.provider-pill:hover:not(:disabled) {
+.tab-button:hover:not(:disabled) {
   background: var(--surface-soft);
 }
 
-.tab-button--active,
-.provider-pill--active {
+.tab-button--active {
   color: var(--text);
   background: var(--surface-soft);
   box-shadow: inset 0 0 0 1px var(--line);
@@ -572,13 +567,6 @@ html[data-theme="dark"] .composer textarea {
   justify-content: space-between;
   gap: 8px;
   font-size: 0.8125rem;
-}
-
-.provider-switch {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
 }
 
 .toggle-row {

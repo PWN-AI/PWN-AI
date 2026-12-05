@@ -14,7 +14,7 @@ app.listen(config_1.default.port, () => {
 ║  Status:  Running                                         ║
 ║  Port:    ${config_1.default.port.toString().padEnd(47)}║
 ║  Env:     ${config_1.default.nodeEnv.padEnd(47)}║
-║  Ollama:  ${config_1.default.ollamaBaseUrl.padEnd(47)}║
+║  AI:      OpenAI-compatible remote APIs                    ║
 ╠═══════════════════════════════════════════════════════════╣
 ║  Endpoints:                                               ║
 ║    GET  /              - API info                         ║

@@ -2,7 +2,7 @@ import { spawn, ChildProcess } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import config from '../config';
-import { ChatMessage, ChatResponse, OllamaModel, ProviderConfig, SessionParams } from '../types';
+import { ChatMessage, ChatResponse, ConfiguredModel, SessionParams } from '../types';
 import { v4 as uuidv4 } from 'uuid';
 
 interface StreamCallbacks {
@@ -18,12 +18,10 @@ interface StreamOperation<T> {
 class AIService {
   private projectRoot: string;
   private pythonPath: string;
-  private modelConfigPath: string;
 
   constructor() {
     // PWN-AI project root (parent of api/)
     this.projectRoot = path.resolve(__dirname, '../../../');
-    this.modelConfigPath = path.join(this.projectRoot, 'ai/config/models.local.yaml');
 
     // Resolve Python path - try .venv first, then configured path, then fallback to 'python'
     this.pythonPath = this.resolvePythonPath();
@@ -69,24 +67,6 @@ class AIService {
     const error = new Error(message) as Error & { code: string };
     error.code = 'STREAM_CANCELLED';
     return error;
-  }
-
-  private readModelConfigFile(): string {
-    return fs.readFileSync(this.modelConfigPath, 'utf8');
-  }
-
-  private extractFallbackProvider(configContent: string): string {
-    const match = configContent.match(/^(\s*mode:\s*["']?)([^"'\r\n]+)(["']?.*)$/m);
-    return match?.[2]?.trim() || 'local';
-  }
-
-  private extractAvailableProviders(configContent: string): string[] {
-    const providersSectionMatch = configContent.match(/^\s{2}providers:\s*\r?\n([\s\S]*?)(?=^\S|\r?\nmodels:)/m);
-    if (!providersSectionMatch) {
-      return [];
-    }
-
-    return Array.from(providersSectionMatch[1].matchAll(/^\s{4}([a-zA-Z0-9_-]+):\s*$/gm)).map((match) => match[1]);
   }
 
   private buildSessionArgs(params: SessionParams): string[] {
@@ -174,12 +154,20 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-from ai.llm.ollama_client import build_ollama_clients
+from ai.config.env_loader import load_project_env
+from ai.llm.openai_client import build_chat_clients
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-messages = json.loads(sys.stdin.read() or "[]")
-config_path = Path("ai/config/models.local.yaml")
-head_llm, _impl_llm, _cfg = build_ollama_clients(config_path)
+payload = json.loads(sys.stdin.read() or "{}")
+messages = payload.get("messages", [])
+load_project_env(Path.cwd())
+config_path = Path("ai/config/models.yaml")
+head_llm, _impl_llm, cfg = build_chat_clients(config_path)
+active_model = cfg["models"]["head"]["model"]
+requested_model = payload.get("model")
+if requested_model and requested_model != active_model:
+    raise ValueError("Chat only accepts the configured head model")
+sys.stderr.write("__PWN_AI_MODEL__" + active_model + "\\n")
 
 lc_messages = []
 for msg in messages:
@@ -313,7 +301,7 @@ for chunk in head_llm.stream(lc_messages):
 
   /**
    * Run a pentest session using the Python AI framework
-   * This calls main.py which handles all Ollama communication
+   * This calls main.py, which uses the configured remote chat and embedding APIs
    */
   async runSession(params: SessionParams): Promise<{ output: string; sessionId: string }> {
     return this.streamSession(params).promise;
@@ -350,20 +338,24 @@ for chunk in head_llm.stream(lc_messages):
   streamChat(messages: ChatMessage[], model?: string, callbacks?: StreamCallbacks): StreamOperation<ChatResponse> {
     return this.createOperation({
       args: ['-u', '-c', this.buildChatPythonScript()],
-      stdinInput: JSON.stringify(messages),
+      stdinInput: JSON.stringify({ messages, model }),
       callbacks,
       timeoutMs: 300000,
       startErrorMessage: 'Failed to start AI',
       timeoutMessage: 'AI chat timed out',
       exitErrorLabel: 'AI chat failed',
-      resolveResult: (stdout) => {
+      resolveResult: (stdout, stderr) => {
         if (!stdout.trim()) {
           throw new Error('No valid response from AI');
+        }
+        const configuredModel = stderr.match(/^__PWN_AI_MODEL__(.+)$/m)?.[1]?.trim();
+        if (!configuredModel) {
+          throw new Error('AI did not report its configured model');
         }
 
         return {
           id: uuidv4(),
-          model: model || config.ollamaModel,
+          model: configuredModel,
           message: {
             role: 'assistant',
             content: stdout,
@@ -377,7 +369,7 @@ for chunk in head_llm.stream(lc_messages):
   /**
    * List available models from the AI config
    */
-  async listModels(): Promise<OllamaModel[]> {
+  async listModels(): Promise<ConfiguredModel[]> {
     return new Promise((resolve) => {
       const pythonCode = `
 import sys
@@ -385,7 +377,7 @@ import json
 import yaml
 from pathlib import Path
 
-config_path = Path("ai/config/models.local.yaml")
+config_path = Path("ai/config/models.yaml")
 with open(config_path, "r") as f:
     cfg = yaml.safe_load(f)
 
@@ -397,7 +389,7 @@ for role, model_cfg in models.items():
         result.append({
             "name": model_cfg["model"],
             "role": role,
-            "provider": model_cfg.get("provider", "local")
+            "provider": model_cfg.get("provider", "")
         })
 
 print(json.dumps(result))
@@ -433,43 +425,6 @@ print(json.dumps(result))
     });
   }
 
-  async getProviderConfig(): Promise<ProviderConfig> {
-    const configContent = this.readModelConfigFile();
-    const models = await this.listModels();
-    const roles = Object.fromEntries(models.map((model) => [model.role, model.provider]));
-    const providers = Array.from(new Set(models.map((model) => model.provider)));
-
-    return {
-      activeProvider: providers.length === 1 ? providers[0] : 'mixed',
-      fallbackProvider: this.extractFallbackProvider(configContent),
-      availableProviders: this.extractAvailableProviders(configContent),
-      roles,
-    };
-  }
-
-  async setProvider(provider: string): Promise<ProviderConfig> {
-    const currentConfig = await this.getProviderConfig();
-    if (!currentConfig.availableProviders.includes(provider)) {
-      throw new Error(`Unsupported provider "${provider}"`);
-    }
-
-    let nextContent = this.readModelConfigFile();
-
-    nextContent = nextContent.replace(
-      /^(\s*mode:\s*["']?)([^"'\r\n]+)(["']?.*)$/m,
-      `$1${provider}$3`
-    );
-
-    nextContent = nextContent.replace(
-      /^(\s+provider:\s*["']?)([^"'\r\n]+)(["']?.*)$/gm,
-      `$1${provider}$3`
-    );
-
-    fs.writeFileSync(this.modelConfigPath, nextContent, 'utf8');
-
-    return this.getProviderConfig();
-  }
-
   /**
    * Check if the AI system is available
    */
@@ -481,17 +436,19 @@ from pathlib import Path
 
 sys.path.insert(0, ".")
 
-import requests
-from ai.llm.ollama_client import load_model_config, resolve_model_connection
+from openai import OpenAI
+from ai.config.env_loader import load_project_env
+from ai.llm.openai_client import load_model_config, resolve_model_connection
 
-cfg = load_model_config(Path("ai/config/models.local.yaml"))
+load_project_env(Path.cwd())
+cfg = load_model_config(Path("ai/config/models.yaml"))
 conn = resolve_model_connection(cfg, "head")
-base_url = str(conn.get("base_url", "")).rstrip("/")
-if not base_url:
-    raise RuntimeError("Missing Ollama base URL")
-
-response = requests.get(f"{base_url}/api/version", headers=conn.get("headers", {}), timeout=15)
-response.raise_for_status()
+response = OpenAI(api_key=conn["api_key"], base_url=conn["base_url"],
+                  timeout=15, max_retries=0).chat.completions.create(
+    model=cfg["models"]["head"]["model"],
+    messages=[{"role": "user", "content": "Reply OK."}], max_tokens=16)
+if not response.choices[0].message.content:
+    raise RuntimeError("Chat API returned no text")
 print("ok")
 `;
 

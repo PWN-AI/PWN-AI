@@ -25,6 +25,11 @@ class ToolRetriever:
         self.semantic = semantic
         self.target_scope = target_scope
         self._semantic_warning_emitted = False
+        self._incomplete_nvd = (
+            isinstance(store, KnowledgeRepository) and semantic is not None
+            and store.embedded_count(semantic.model_id, "nvd_cve")
+            < store.document_count("nvd_cve")
+        )
 
     def _record(self, query: str, mode: str, hits: list[KnowledgeHit],
                 source_kinds: Sequence[str], started: float) -> None:
@@ -39,6 +44,13 @@ class ToolRetriever:
     def _semantic_search(self, query: str, **kwargs: Any) -> list[KnowledgeHit]:
         if self.semantic is None:
             return []
+        if self._incomplete_nvd:
+            kinds = kwargs.get("source_kinds")
+            allowed = ("tool_doc", "mitre_cwe", "scan", "evidence") if kinds is None else tuple(
+                kind for kind in kinds if kind != "nvd_cve")
+            if not allowed:
+                return []
+            kwargs["source_kinds"] = allowed
         try:
             return self.semantic.search(query, **kwargs)
         except (OSError, ValueError, KeyError, TimeoutError, RuntimeError) as exc:
@@ -187,8 +199,6 @@ class ToolRetriever:
         self._ensure_ready()
         if not isinstance(self.store, KnowledgeRepository):
             raise RuntimeError("General knowledge requires a PostgreSQL repository")
-        if source_kinds is None:
-            source_kinds = ("nvd_cve", "mitre_cwe", "tool_doc")
         exact = self.store.exact_search(query, target_scope=self.target_scope,
                                         source_kinds=source_kinds, limit=top_k)
         lexical = [] if exact_only else self._bm25(query, source_kinds=source_kinds, top_k=top_k)

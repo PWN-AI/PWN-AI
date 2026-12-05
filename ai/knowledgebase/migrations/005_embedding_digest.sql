@@ -1,5 +1,5 @@
--- Bind a model name to its concrete Ollama manifest digest. This prevents a
--- later mutable `latest` tag from mixing incompatible vectors in pgvector.
+-- Bind each model ID to a versioned model fingerprint and embedding protocol.
+-- Runtime queries reject a different contract behind the same ID.
 ALTER TABLE kb.embedding_models
     ADD COLUMN IF NOT EXISTS model_digest text;
 ALTER TABLE kb.embedding_models

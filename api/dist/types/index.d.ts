@@ -19,16 +19,10 @@ export interface ChatResponse {
     message: ChatMessage;
     createdAt: number;
 }
-export interface OllamaModel {
+export interface ConfiguredModel {
     name: string;
     role: string;
     provider: string;
-}
-export interface ProviderConfig {
-    activeProvider: string;
-    fallbackProvider: string;
-    availableProviders: string[];
-    roles: Record<string, string>;
 }
 export interface AuthPayload {
     userId: string;

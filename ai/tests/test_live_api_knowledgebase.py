@@ -1,7 +1,7 @@
-"""Opt-in full model/runner smoke test against the local PostgreSQL corpus.
+"""Opt-in live model, PostgreSQL retrieval and real local tool execution test.
 
-The execution adapter is a fixture, so this test never probes the URL.
-Run with PWN_AI_RUN_LIVE_MODEL_TEST=1 and a local Ollama server.
+Run with PWN_AI_RUN_LIVE_MODEL_TEST=1 and configured API credentials.
+Only the temporary server created here is probed.
 """
 
 import os
@@ -12,8 +12,11 @@ from threading import Thread
 import pytest
 
 from ai.config.env_loader import load_project_env
+from ai.execution.run_manager import RunManager
+from ai.llm.openai_client import load_model_config
 from ai.rag_pipeline.repository import KnowledgeRepository
-from ai.tests.test_planner_adaptive import Approver, Runner
+from ai.rag_pipeline.semantic import FaissProjection, embedder_from_config
+from ai.tests.test_planner_adaptive import Approver
 
 
 @pytest.fixture
@@ -42,7 +45,25 @@ def local_target():
 
 
 @pytest.mark.skipif(os.environ.get("PWN_AI_RUN_LIVE_MODEL_TEST") != "1",
-                    reason="opt-in real Ollama model test")
+                    reason="opt-in real API model test")
+def test_live_semantic_tool_and_cwe_search():
+    load_project_env(Path(__file__).resolve().parents[2])
+    cfg = load_model_config(Path(__file__).resolve().parents[1] / "config/models.yaml")
+    model_id = cfg["models"]["embedding"]["model_id"]
+    with KnowledgeRepository() as repo:
+        embedder = embedder_from_config(cfg, expected_digest=repo.model_digest(model_id))
+        projection = FaissProjection(repo, model_id, embedder)
+        tool_hits = projection.search("sqlmap flag to select the id parameter",
+                                      source_kinds=["tool_doc"], top_k=3)
+        cwe_hits = projection.search("cross-site scripting when untrusted data is rendered as HTML",
+                                     source_kinds=["mitre_cwe"], top_k=3)
+        assert tool_hits[0].document_id == "tool:sql_injection:detection_flags"
+        assert any(hit.source_id in {"CWE-79", "CWE-80"} for hit in cwe_hits)
+        assert repo.exact_search("CVE-2021-44228")[0].source_id == "CVE-2021-44228"
+
+
+@pytest.mark.skipif(os.environ.get("PWN_AI_RUN_LIVE_MODEL_TEST") != "1",
+                    reason="opt-in real API model test")
 def test_live_autonomous_runner_retrieves_database_tool_parameters(tmp_path, monkeypatch,
                                                                    local_target):
     import ai.orchestration.session_controller as controller
@@ -51,8 +72,17 @@ def test_live_autonomous_runner_retrieves_database_tool_parameters(tmp_path, mon
         pass
 
     load_project_env(Path(__file__).resolve().parents[2])
-    runner = Runner({"stdout": "Fixture result: SQL injection was not observed.",
-                     "success": False, "returncode": 1})
+    real_runner = RunManager(Path(__file__).resolve().parents[2])
+    class RecordingRunner:
+        def __init__(self):
+            self.requests = []
+            self.results = []
+        def execute(self, request, *, timeout_seconds=None):
+            self.requests.append(request)
+            result = real_runner.execute(request, timeout_seconds=min(timeout_seconds or 90, 90))
+            self.results.append(result)
+            return result
+    runner = RecordingRunner()
     monkeypatch.setattr(controller, "RunManager", lambda **kwargs: runner)
     monkeypatch.setattr(controller, "ActionFilter", lambda **kwargs: Approver())
 
@@ -80,6 +110,9 @@ def test_live_autonomous_runner_retrieves_database_tool_parameters(tmp_path, mon
                     docs = "\n".join(hit.body for hit in repo.tool_documents("sql_injection"))
                     assert all(flag in docs for flag in options)
                     assert options.get("-p", "id") == "id"  # the URL has only id
+                    assert runner.results and runner.results[0].returncode == 0
+                    assert runner.results[0].success
+                    assert "sqlmap" in str(runner.results[0].raw_output).lower()
                     assert any("sql_injection" in step.get("retrieved_tools", [])
                                for iteration in state.get("head_iterations", [])
                                for step in iteration.get("implementor_steps", []))

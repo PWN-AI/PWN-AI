@@ -6,7 +6,7 @@ import json
 from typing import Any, Mapping, Sequence
 
 from ai.rag_pipeline.repository import KnowledgeRepository, scope_from_target
-from ai.rag_pipeline.semantic import FaissProjection, OllamaEmbedder, PgvectorProjection
+from ai.rag_pipeline.semantic import EmbeddingClient, FaissProjection, PgvectorProjection
 
 
 _REDACT_KEYS = ("password", "passwd", "cookie", "authorization", "api_key", "token", "secret")
@@ -22,7 +22,7 @@ def _without_credentials(value: Any) -> Any:
 
 
 def record_run(repo: KnowledgeRepository, state: Mapping[str, Any], run: Any,
-               findings: Sequence[Any], embedder: OllamaEmbedder | None = None,
+               findings: Sequence[Any], embedder: EmbeddingClient | None = None,
                projection: FaissProjection | PgvectorProjection | None = None) -> None:
     request = run.request
     result = run.result
@@ -61,8 +61,8 @@ def record_run(repo: KnowledgeRepository, state: Mapping[str, Any], run: Any,
         try:
             vectors = embedder.embed([body[:12000] for _, body, _ in documents])
             for (document_id, _, kind), vector in zip(documents, vectors):
-                row_id = repo.upsert_embedding(document_id, embedder.model, vector)
+                row_id = repo.upsert_embedding(document_id, embedder.model_id, vector)
                 if projection is not None:
                     projection.add_vector(row_id, vector, source_kind=kind)
-        except (OSError, ValueError, KeyError, TimeoutError) as exc:
+        except (OSError, ValueError, KeyError, TimeoutError, RuntimeError) as exc:
             print(f"[RAG] Runtime text saved; semantic embedding unavailable: {exc}", flush=True)

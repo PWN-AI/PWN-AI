@@ -85,7 +85,7 @@ class HeadPlanner:
 
     @staticmethod
     def _decode_final_json(final_json: str) -> Any:
-        """Accept one final object even if a local model adds prose before it."""
+        """Accept one final object even if the API model adds prose before it."""
         fenced = re.fullmatch(r"```(?:json)?\s*\n?(.*?)\n?```", final_json,
                               re.DOTALL | re.IGNORECASE)
         if fenced:
@@ -94,7 +94,7 @@ class HeadPlanner:
             return json.loads(final_json)
         except json.JSONDecodeError:
             pass
-        # A local model may draft prose after Status: ready, then end with its
+        # The API model may draft prose after Status: ready, then end with its
         # actual record. A complete object at the end remains schema-checked.
         fenced = re.search(r"```(?:json)?\s*\n?(.*?)\n?```\s*\Z", final_json,
                            re.DOTALL | re.IGNORECASE)

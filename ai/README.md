@@ -1,7 +1,7 @@
-# PwnAI Phase 1 (Local Single-Session Orchestrator)
+# PwnAI Phase 1 (Single-Session Orchestrator)
 
 This is the Phase 1 implementation for the AI layer:
-- Three independently configured Ollama-backed roles (local or cloud mode): head, implementor, and feedback
+- Three independently configured OpenAI-compatible API roles: head, implementor, and feedback
 - Roles may use the same underlying model with separate prompts and clients
 - LangGraph orchestration loop
 - Head delegates one bounded objective using current-session evidence and feedback; it has no retrieval or execution tools
@@ -60,58 +60,61 @@ You can copy `ai/cases.example.json` and edit it for your own testing matrix.
 ## Config
 
 Model and runtime config:
-- `ai/config/models.local.yaml`
+- `ai/config/models.yaml`
 - Knowledgebase setup and source provenance: `ai/knowledgebase/README.md`
 - PostgreSQL build and RAG migration plans:
   `ai/knowledgebase/KNOWLEDGEBASE_PLAN.md` and
   `ai/knowledgebase/RAG_MIGRATION_PLAN.md`
 
-The runner requires a PostgreSQL knowledgebase connection through
-`PWN_AI_KB_DSN` in the ignored repo-root `.env`. Session retrieval uses exact
-lookup and BM25 keyword search. Embedding backfill is a separate offline task.
-Follow the knowledgebase setup instructions before starting a run.
+The runner requires `PWN_AI_KB_DSN` and the selected API key in the ignored
+repo-root `.env`. Its FAISS index is rebuilt in memory from PostgreSQL
+pgvector rows. Follow the knowledgebase setup instructions before starting a
+run. Exact and BM25 search cover all imported text, while semantic coverage
+requires a completed embedding backfill.
 
-Choose provider per role in config:
+Choose an OpenAI-compatible chat provider per role in the config:
 
 ```yaml
 models:
   head:
-    provider: "cloud"       # or "local"
+    provider: "cohere"      # or "z_ai" with an active Z.AI account
   implementor:
-    provider: "local"       # or "cloud"
+    provider: "cohere"
   feedback:
-    provider: "local"       # independently configurable
-    model: "your-review-model"
+    provider: "cohere"
+    model: "command-a-03-2025"
     temperature: 0.1
+  embedding:
+    provider: "cohere"
+    model: "embed-v5.0-pro"
+    model_id: "cohere-embed-v5.0-pro-768"
+    dimensions: 768
+    api_style: "cohere_v2"
 ```
 
-`models.feedback` can override model, provider, temperature, reasoning, and context size.
+`models.feedback` can override model, provider, temperature and token limit.
 If the section is omitted, feedback inherits the head settings but still uses a separate
 client and prompt. Partial feedback settings override only the specified head settings.
 The checked-in config starts feedback on the same underlying model as the head.
 
-Cloud API key (recommended via env var):
+API credentials can be supplied as environment variables:
 
 ```bash
 # PowerShell
-$env:OLLAMA_API_KEY = "your_key_here"
+$env:COHERE_API_KEY = "your_key_here"
 ```
 
 Or put it in repo-root `.env` (auto-loaded at startup):
 
 ```env
-OLLAMA_API_KEY=your_key_here
+COHERE_API_KEY=your_key_here
+Z_AI_API_KEY=optional_key_here
+PWN_AI_KB_DSN=postgresql://pwnai_runtime:PASSWORD@127.0.0.1:5432/pwnai_knowledgebase
 ```
 
-Then set:
-
-```yaml
-ollama:
-  providers:
-    cloud:
-      base_url: "https://ollama.com"
-      api_key_env: "OLLAMA_API_KEY"
-```
+The checked-in chat roles use Cohere's OpenAI-compatible endpoint. The
+embedding role uses Cohere's task-aware v2 embedding endpoint so document and
+query vectors use the matching search modes.
 
 ## Notes
 
@@ -173,7 +176,7 @@ Each new objective starts a fresh implementor conversation.
 
 ### Runtime controls
 
-Defaults in `ai/config/models.local.yaml`:
+Defaults in `ai/config/models.yaml`:
 
 ```yaml
 runtime:

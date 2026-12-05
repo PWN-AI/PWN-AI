@@ -12,7 +12,7 @@ Expert in building production LLM applications and RAG systems.
 ### LLM Integrations
 - OpenAI (GPT-4, embeddings)
 - Anthropic (Claude, tool use)
-- Local models (Ollama, llama.cpp)
+- OpenAI-compatible API providers and task-aware embedding APIs
 - Model selection and trade-offs
 
 ### RAG Pipelines

@@ -1,4 +1,4 @@
-import { ChatMessage, ChatResponse, OllamaModel, ProviderConfig, SessionParams } from '../types';
+import { ChatMessage, ChatResponse, ConfiguredModel, SessionParams } from '../types';
 interface StreamCallbacks {
     onStdout?: (chunk: string) => void;
     onStderr?: (chunk: string) => void;
@@ -10,19 +10,15 @@ interface StreamOperation<T> {
 declare class AIService {
     private projectRoot;
     private pythonPath;
-    private modelConfigPath;
     constructor();
     private resolvePythonPath;
     private createStreamCancelledError;
-    private readModelConfigFile;
-    private extractFallbackProvider;
-    private extractAvailableProviders;
     private buildSessionArgs;
     private buildChatPythonScript;
     private createOperation;
     /**
      * Run a pentest session using the Python AI framework
-     * This calls main.py which handles all Ollama communication
+     * This calls main.py, which uses the configured remote chat and embedding APIs
      */
     runSession(params: SessionParams): Promise<{
         output: string;
@@ -41,9 +37,7 @@ declare class AIService {
     /**
      * List available models from the AI config
      */
-    listModels(): Promise<OllamaModel[]>;
-    getProviderConfig(): Promise<ProviderConfig>;
-    setProvider(provider: string): Promise<ProviderConfig>;
+    listModels(): Promise<ConfiguredModel[]>;
     /**
      * Check if the AI system is available
      */
@@ -51,4 +45,4 @@ declare class AIService {
 }
 export declare const aiService: AIService;
 export default aiService;
-//# sourceMappingURL=ollama.service.d.ts.map
+//# sourceMappingURL=ai.service.d.ts.map

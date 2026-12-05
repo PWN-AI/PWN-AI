@@ -40,13 +40,3 @@ CREATE INDEX IF NOT EXISTS runtime_documents_scope_idx
     ON kb.runtime_documents (target_scope, record_kind, observed_at DESC);
 CREATE INDEX IF NOT EXISTS runtime_documents_session_idx
     ON kb.runtime_documents (session_id, observed_at DESC);
-
-INSERT INTO kb.embedding_models(model_id, dimensions, distance_metric)
-VALUES ('nomic-embed-text', 768, 'inner_product')
-ON CONFLICT (model_id) DO NOTHING;
-DO $$
-BEGIN
-    IF (SELECT dimensions FROM kb.embedding_models WHERE model_id = 'nomic-embed-text') <> 768 THEN
-        RAISE EXCEPTION 'nomic-embed-text must have 768 dimensions';
-    END IF;
-END $$;

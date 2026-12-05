@@ -170,6 +170,21 @@ class KnowledgeRepository:
             raise LookupError(f"Embedding model {model_id!r} is not registered")
         return int(row["dimensions"])
 
+    def embedded_count(self, model_id: str, source_kind: str) -> int:
+        row = self.conn.execute("""
+            SELECT count(*) AS n FROM kb.document_embeddings e
+            JOIN kb.documents d USING (document_id)
+            WHERE e.model_id = %s AND d.source_kind = %s
+              AND e.content_sha256 = d.content_sha256
+        """, (model_id, source_kind)).fetchone()
+        return int(row["n"])
+
+    def document_count(self, source_kind: str) -> int:
+        row = self.conn.execute(
+            "SELECT count(*) AS n FROM kb.documents WHERE source_kind = %s",
+            (source_kind,)).fetchone()
+        return int(row["n"])
+
     def model_digest(self, model_id: str) -> str | None:
         row = self.conn.execute("SELECT model_digest FROM kb.embedding_models WHERE model_id = %s",
                                 (model_id,)).fetchone()

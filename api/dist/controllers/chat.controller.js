@@ -4,7 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.chatController = void 0;
-const ollama_service_1 = __importDefault(require("../services/ollama.service"));
+const ai_service_1 = __importDefault(require("../services/ai.service"));
 const isStreamRequest = (value) => value === true || value === 'true';
 const setStreamHeaders = (res) => {
     res.status(200);
@@ -41,14 +41,9 @@ exports.chatController = {
                     return;
                 }
             }
-            const aiAvailable = await ollama_service_1.default.isAvailable();
-            if (!aiAvailable) {
-                res.status(503).json({ error: 'AI service unavailable. Start Ollama and verify the Python dependencies.' });
-                return;
-            }
             if (isStreamRequest(stream)) {
                 setStreamHeaders(res);
-                const operation = ollama_service_1.default.streamChat(messages, model, {
+                const operation = ai_service_1.default.streamChat(messages, model, {
                     onStdout: (chunk) => {
                         if (!res.writableEnded) {
                             writeCharacters(res, chunk);
@@ -79,7 +74,7 @@ exports.chatController = {
                 }
                 return;
             }
-            const response = await ollama_service_1.default.chat(messages, model);
+            const response = await ai_service_1.default.chat(messages, model);
             res.json({
                 id: response.id,
                 model: response.model,
@@ -128,11 +123,6 @@ exports.chatController = {
                 res.status(400).json({ error: 'crawlDepth must be between 0 and 3' });
                 return;
             }
-            const aiAvailable = await ollama_service_1.default.isAvailable();
-            if (!aiAvailable) {
-                res.status(503).json({ error: 'AI service unavailable. Start Ollama and verify the Python dependencies.' });
-                return;
-            }
             const params = {
                 goal,
                 targetUrl,
@@ -159,7 +149,7 @@ exports.chatController = {
             };
             if (isStreamRequest(stream)) {
                 setStreamHeaders(res);
-                const operation = ollama_service_1.default.streamSession(params, {
+                const operation = ai_service_1.default.streamSession(params, {
                     onStdout: (chunk) => {
                         if (!res.writableEnded) {
                             writeCharacters(res, chunk);
@@ -195,7 +185,7 @@ exports.chatController = {
                 }
                 return;
             }
-            const result = await ollama_service_1.default.runSession(params);
+            const result = await ai_service_1.default.runSession(params);
             res.json({
                 sessionId: result.sessionId,
                 output: result.output,
@@ -208,42 +198,15 @@ exports.chatController = {
     },
     async listModels(req, res, next) {
         try {
-            const models = await ollama_service_1.default.listModels();
+            const models = await ai_service_1.default.listModels();
             res.json({ models });
         }
         catch (error) {
             next(error);
         }
     },
-    async getProvider(req, res, next) {
-        try {
-            const provider = await ollama_service_1.default.getProviderConfig();
-            res.json(provider);
-        }
-        catch (error) {
-            next(error);
-        }
-    },
-    async updateProvider(req, res, next) {
-        try {
-            const { provider } = req.body;
-            if (!provider || typeof provider !== 'string') {
-                res.status(400).json({ error: 'provider is required' });
-                return;
-            }
-            const nextProvider = await ollama_service_1.default.setProvider(provider);
-            res.json(nextProvider);
-        }
-        catch (error) {
-            if (error.message.includes('Unsupported provider')) {
-                res.status(400).json({ error: error.message });
-                return;
-            }
-            next(error);
-        }
-    },
     async health(req, res) {
-        const aiAvailable = await ollama_service_1.default.isAvailable();
+        const aiAvailable = await ai_service_1.default.isAvailable();
         res.json({
             status: 'ok',
             ai: aiAvailable ? 'connected' : 'disconnected',

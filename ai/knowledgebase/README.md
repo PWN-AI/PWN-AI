@@ -1,9 +1,11 @@
 # PostgreSQL knowledgebase
 
-PostgreSQL supplies exact and keyword lookup for sessions. `kb.documents`
-holds the searchable text. The runner starts without an embedding model and
-uses the existing exact and BM25 search paths. `kb.document_embeddings`
-retains vectors for offline use.
+PostgreSQL is the runner's only source of knowledge. `kb.documents` holds
+canonical text and `kb.document_embeddings` holds pgvector embeddings. FAISS
+is rebuilt in memory from these rows by `ai/rag_pipeline`; no index file is
+loaded or saved. Small source-specific FAISS projections keep tool-doc, CWE,
+and runtime-only searches from scanning the whole CVE corpus. A failed FAISS
+build or query can use exact pgvector cosine search over the same rows.
 
 ## Source scope
 
@@ -11,9 +13,7 @@ retains vectors for offline use.
 - MITRE CWE comprehensive XML **5.0**: 1,477 entities.
 - 23 tool-document chunks, imported from a versioned seed. The runner never
   reads this seed at runtime.
-The runner keeps observations in current session state and writes the usual session report.
-It leaves historical scan and evidence rows out of retrieval and stops writing new ones
-to the knowledge base.
+- Actual scans and evidence, stored under a target scope for later sessions.
 
 The NVD/CWE URLs, source hashes, versions and counts are in
 `source-manifest.json` and `kb.source_imports`. The database lives outside Git;
@@ -34,6 +34,8 @@ python ai/knowledgebase/migrate_tool_docs.py
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/003_bm25.sql
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/005_embedding_digest.sql
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/006_retrieval_observability.sql
+psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/007_remote_embedding.sql
+psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/008_retire_local_embeddings.sql
 sudo -u postgres psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/004_runtime_grants.sql
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/verify.sql
 ```
@@ -51,31 +53,39 @@ ignored repo-root `.env`:
 ```env
 PWN_AI_KB_DSN=postgresql://pwnai_runtime:YOUR_PASSWORD@127.0.0.1:5432/pwnai_knowledgebase
 PWN_AI_KB_WSL_DISTRO=Debian13-WSL1
-PWN_AI_OLLAMA_URL=http://127.0.0.1:11434
-PWN_AI_EMBED_URL=http://127.0.0.1:11434
+COHERE_API_KEY=YOUR_COHERE_KEY
+# Optional for Z.AI chat roles when the account has a balance:
+Z_AI_API_KEY=YOUR_Z_AI_KEY
 ```
 
-The optional offline backfill uses `nomic-embed-text` (768 dimensions). Run
-`python -m ai.rag_pipeline.embed_corpus --url <Ollama URL>` to backfill missing
-vectors in resumable batches. A fresh import needs vectors for tool documents
-too. Exact and BM25 retrieval cover all imported text before vector backfill
-finishes.
+The configured embedding model is `cohere-embed-v5.0-pro-768`. Backfill
+missing vectors in resumable batches after migration 007:
+
+```bash
+python -m ai.rag_pipeline.embed_corpus --source-kind tool_doc --source-kind mitre_cwe
+python -m ai.rag_pipeline.embed_corpus --source-kind nvd_cve --batch-size 96 --workers 4
+```
+
+Exact and BM25 retrieval cover all imported text before vector backfill
+finishes. The retriever excludes a partial CVE semantic index to avoid
+year-biased results. Full semantic CVE coverage requires the NVD backfill to
+complete. The observed Cohere trial key has a 100,000 token/minute limit, and
+the published trial allowance is 1,000 calls/month. At 96 documents/call,
+the 260,986 CVEs alone require at least 2,719 calls; use a production key to
+complete this backfill. The command is resumable after a key upgrade.
 After the backfill, run `verify_embeddings.sql` with `psql` to require current
 vectors for every NVD, CWE and tool document:
 
 ```bash
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/verify_embeddings.sql
 ```
-The backfill records Ollama's exact model digest and the embedding protocol.
-Nomic RAG vectors use `search_document: ` for stored documents and
-`search_query: ` for queries, as required by the model's
-[usage guide](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5).
-Offline semantic checks reject a different model behind the same tag or a
-different prefix protocol. Use a new model ID and regenerate vectors for a
-deliberate model or protocol change. If upgrading an older local database whose
-vectors lack these prefixes, delete only that model's rows in
-`kb.document_embeddings` and rerun the backfill; source documents remain
-untouched.
+The model registration stores a SHA-256 configuration fingerprint for the
+versioned endpoint, model name, dimension and task protocol. It is not a
+provider weight digest. Cohere uses `search_document` for stored text and
+`search_query` for queries. Query embedding refuses a changed fingerprint or
+protocol behind the same model ID. Register a new ID and regenerate vectors
+for an intentional model change. A legacy model's rows can be removed from
+`kb.document_embeddings` after full cutover without changing source text.
 
 `PWN_AI_KB_WSL_DISTRO` is optional. On Windows it starts a dormant local WSL
 database if the first connection fails; leave it unset for other PostgreSQL
@@ -90,8 +100,8 @@ hosts.
 - `kb.documents.search_tsv` plus `kb.bm25_terms`: GIN candidates and BM25.
 - Trigram GIN on `kb.documents.body`: literal flags, paths, parameters, errors
   and payloads, with wildcard escaping.
-- `kb.runtime_documents`: existing historical records. The current runner leaves
-  this retained data out of session retrieval.
+- `kb.runtime_documents(target_scope,record_kind,observed_at)`: prior scans
+  and evidence isolated by target.
 - `kb.document_embeddings(model_id,document_id)`: pgvector with dimension
   and content-hash guards; exact scoped cosine search is the FAISS fallback.
 - `kb.vector_index_builds`: model digest, protocol, source counts and corpus

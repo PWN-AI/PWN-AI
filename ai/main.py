@@ -29,8 +29,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--crawl-depth", type=int, default=2, help="Depth of endpoint crawling (0-3, default 2)")
     parser.add_argument(
         "--config",
-        default="ai/config/models.local.yaml",
-        help="Path to model/runtime config (supports per-role local/cloud providers)",
+        default="ai/config/models.yaml",
+        help="Path to model/runtime and remote API configuration",
     )
     parser.add_argument(
         "--output-dir",

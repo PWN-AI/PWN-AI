@@ -13,17 +13,18 @@ from ai.analysis.result_analyzer import ResultAnalyzer
 from ai.config.env_loader import load_project_env
 from ai.execution.auth import attempt_pre_auth
 from ai.execution.run_manager import RunManager
-from ai.llm.ollama_client import build_feedback_client, build_ollama_clients, resolve_model_config, resolve_model_connection
+from ai.llm.openai_client import build_chat_clients, build_feedback_client, resolve_model_config, resolve_model_connection
 from ai.orchestration.langgraph_flow import build_phase1_graph
 from ai.orchestration.state import SessionState
-from ai.rag_pipeline.repository import KnowledgeRepository
+from ai.rag_pipeline.repository import KnowledgeRepository, scope_from_target
 from ai.rag_pipeline.retriever import ToolRetriever
+from ai.rag_pipeline.semantic import FaissProjection, PgvectorProjection, embedder_from_config
 from ai.reporting.report_generator import ReportGenerator
 from ai.safety.action_filter import ActionFilter
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="PwnAI Phase 1 local single-session orchestrator")
+    parser = argparse.ArgumentParser(description="PwnAI Phase 1 single-session orchestrator")
     parser.add_argument("--goal", required=True, help="High-level objective for this session")
     parser.add_argument("--target-url", help="Target URL")
     parser.add_argument("--target-request-file", help="Target request file path")
@@ -42,8 +43,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--auth-failure-indicator", help="Text string indicating auth failure (e.g. 'Invalid credentials', 'Login')")
     parser.add_argument(
         "--config",
-        default="ai/config/models.local.yaml",
-        help="Path to model/runtime config (supports per-role local/cloud providers)",
+        default="ai/config/models.yaml",
+        help="Path to model/runtime and remote API configuration",
     )
     parser.add_argument(
         "--output-dir",
@@ -77,7 +78,7 @@ def run_session(args: argparse.Namespace) -> SessionState:
     load_project_env(project_root)
     config_path = (project_root / args.config).resolve()
 
-    head_llm, impl_llm, cfg = build_ollama_clients(config_path)
+    head_llm, impl_llm, cfg = build_chat_clients(config_path)
     feedback_llm = build_feedback_client(cfg)
     head_conn = resolve_model_connection(cfg, "head")
     impl_conn = resolve_model_connection(cfg, "implementor")
@@ -105,9 +106,30 @@ def run_session(args: argparse.Namespace) -> SessionState:
         try:
             knowledge_repo = KnowledgeRepository()
             count = knowledge_repo.require_ready()
-            # Leave target scope unset so archived session evidence is excluded.
-            retriever = ToolRetriever(knowledge_repo)
-            print(f"[RAG] PostgreSQL ready ({count} tool docs, exact and keyword search).")
+            embedding_model = str(cfg["models"]["embedding"]["model_id"])
+            embedder = embedder_from_config(
+                cfg, expected_digest=knowledge_repo.model_digest(embedding_model))
+            print(f"[RAG] embedding provider: {cfg['models']['embedding']['provider']} | "
+                  f"model: {embedder.model} | model_id: {embedding_model}")
+            try:
+                projection = FaissProjection(knowledge_repo, embedding_model, embedder)
+            except (RuntimeError, MemoryError) as exc:
+                print(f"[RAG] FAISS build unavailable; using pgvector search: {exc}", flush=True)
+                projection = PgvectorProjection(knowledge_repo, embedding_model, embedder)
+            embedded_tools = knowledge_repo.embedded_count(embedding_model, "tool_doc")
+            if embedded_tools < count:
+                raise RuntimeError(
+                    f"Only {embedded_tools} vectors for {count} tool docs; "
+                    "backfill tool documents before starting the runner")
+            embedded_cves = knowledge_repo.embedded_count(embedding_model, "nvd_cve")
+            total_cves = knowledge_repo.document_count("nvd_cve")
+            if embedded_cves < total_cves:
+                print(f"[RAG] CVE semantic backfill: {embedded_cves}/{total_cves}; "
+                      "using exact and BM25 for CVEs until complete.")
+            retriever = ToolRetriever(knowledge_repo, projection,
+                                      target_scope=scope_from_target(target_payload))
+            print(f"[RAG] PostgreSQL ready ({count} tool docs, {projection.count} "
+                  f"{getattr(projection, 'engine', 'faiss')} vectors available).")
         except Exception as exc:
             if knowledge_repo is not None:
                 knowledge_repo.close()
@@ -149,6 +171,9 @@ def run_session(args: argparse.Namespace) -> SessionState:
         run_manager=run_manager,
         analyzer=analyzer,
         reporter=reporter,
+        knowledge_repository=knowledge_repo,
+        knowledge_embedder=embedder,
+        semantic_projection=projection,
     ).compile()
 
     runtime_cfg = cfg.get("runtime", {})
@@ -242,7 +267,7 @@ def run_session(args: argparse.Namespace) -> SessionState:
         try:
             initial_state["knowledgebase_context"] = retriever.retrieve_knowledge_result(
                 args.goal, top_k=3,
-                source_kinds=["nvd_cve", "mitre_cwe"]).text[:9000]
+                source_kinds=["nvd_cve", "mitre_cwe", "scan", "evidence"]).text[:9000]
         except LookupError:
             pass
         # Four graph nodes per actual action, plus planning/return/feedback for each objective.

@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import aiService from '../services/ollama.service';
+import aiService from '../services/ai.service';
 import { ChatMessage, SessionParams } from '../types';
 
 const isStreamRequest = (value: unknown): boolean => value === true || value === 'true';
@@ -42,12 +42,6 @@ export const chatController = {
           res.status(400).json({ error: 'Invalid role. Must be: user, assistant, or system' });
           return;
         }
-      }
-
-      const aiAvailable = await aiService.isAvailable();
-      if (!aiAvailable) {
-        res.status(503).json({ error: 'AI service unavailable. Start Ollama and verify the Python dependencies.' });
-        return;
       }
 
       if (isStreamRequest(stream)) {
@@ -162,12 +156,6 @@ export const chatController = {
         return;
       }
 
-      const aiAvailable = await aiService.isAvailable();
-      if (!aiAvailable) {
-        res.status(503).json({ error: 'AI service unavailable. Start Ollama and verify the Python dependencies.' });
-        return;
-      }
-
       const params: SessionParams = {
         goal,
         targetUrl,
@@ -253,36 +241,6 @@ export const chatController = {
       const models = await aiService.listModels();
       res.json({ models });
     } catch (error: any) {
-      next(error);
-    }
-  },
-
-  async getProvider(req: Request, res: Response, next: NextFunction): Promise<void> {
-    try {
-      const provider = await aiService.getProviderConfig();
-      res.json(provider);
-    } catch (error: any) {
-      next(error);
-    }
-  },
-
-  async updateProvider(req: Request, res: Response, next: NextFunction): Promise<void> {
-    try {
-      const { provider } = req.body;
-
-      if (!provider || typeof provider !== 'string') {
-        res.status(400).json({ error: 'provider is required' });
-        return;
-      }
-
-      const nextProvider = await aiService.setProvider(provider);
-      res.json(nextProvider);
-    } catch (error: any) {
-      if (error.message.includes('Unsupported provider')) {
-        res.status(400).json({ error: error.message });
-        return;
-      }
-
       next(error);
     }
   },

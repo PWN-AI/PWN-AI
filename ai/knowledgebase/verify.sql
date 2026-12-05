@@ -54,10 +54,9 @@ BEGIN
     IF EXISTS (
         SELECT 1 FROM kb.document_embeddings e
         JOIN kb.embedding_models m USING (model_id)
-        WHERE m.model_digest IS NULL OR
-              m.embedding_protocol IS DISTINCT FROM 'nomic-rag-prefix-v1'
+        WHERE m.model_digest IS NULL OR m.embedding_protocol IS NULL
     ) THEN
-        RAISE EXCEPTION 'Embeddings exist without a pinned model digest and task-prefix protocol';
+        RAISE EXCEPTION 'Embeddings exist without a pinned model fingerprint and task protocol';
     END IF;
     IF (SELECT count(*) FROM kb.cve_cwes) <>
        (SELECT sum((details->>'weakness_links')::integer) FROM kb.source_imports

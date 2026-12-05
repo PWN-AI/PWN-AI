@@ -182,33 +182,18 @@ export const streamText = async (path, token, body, onChunk, signal) => {
 };
 
 export const fetchAuthContext = async (token) => {
-  const [me, health, models, provider] = await Promise.all([
+  const [me, health, models] = await Promise.all([
     apiFetch("/api/auth/me", { headers: { Authorization: `Bearer ${token}` } }),
     apiFetch("/api/chat/health", { headers: { Authorization: `Bearer ${token}` } }),
     apiFetch("/api/chat/models", { headers: { Authorization: `Bearer ${token}` } }),
-    apiFetch("/api/chat/provider", { headers: { Authorization: `Bearer ${token}` } }),
   ]);
 
   return {
     user: me.user,
     health,
     models: models.models || [],
-    provider,
   };
 };
-
-export const fetchProviderConfig = (token) =>
-  apiFetch("/api/chat/provider", { headers: { Authorization: `Bearer ${token}` } });
-
-export const updateProviderConfig = (token, provider) =>
-  apiFetch("/api/chat/provider", {
-    method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ provider }),
-  });
 
 export const requireAuth = () => {
   const auth = readStoredAuth();

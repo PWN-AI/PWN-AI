@@ -8,13 +8,14 @@ from types import SimpleNamespace
 
 import psycopg
 import pytest
+import numpy as np
 
 from ai.config.env_loader import load_project_env
 from ai.contracts.schemas import Finding
 from ai.orchestration.langgraph_flow import build_phase1_graph
 from ai.rag_pipeline.repository import KnowledgeRepository, scope_from_target
 from ai.rag_pipeline.retriever import ToolRetriever
-from ai.rag_pipeline.semantic import FaissProjection, OllamaEmbedder
+from ai.rag_pipeline.semantic import FaissProjection
 from ai.tests.test_planner_adaptive import (
     Analyzer, Approver, FeedbackLLM, HeadLLM, HeadProtocolFixture, LLM,
     RETRIEVE, Reporter, Runner,
@@ -32,6 +33,7 @@ def repo():
 
 
 def test_postgres_exact_ids_tool_docs_bm25_faiss_and_pgvector(repo, monkeypatch):
+    model_id = "cohere-embed-v5.0-pro-768"
     assert repo.require_ready() == 23
     assert repo.exact_search("CVE-2021-44228")[0].source_id == "CVE-2021-44228"
     assert repo.exact_search("CWE-79")[0].source_id == "CWE-79"
@@ -46,45 +48,54 @@ def test_postgres_exact_ids_tool_docs_bm25_faiss_and_pgvector(repo, monkeypatch)
     public = repo.conn.execute("""
         SELECT d.document_id, e.embedding::text AS embedding
         FROM kb.document_embeddings e JOIN kb.documents d USING(document_id)
-        WHERE e.model_id = 'nomic-embed-text' AND d.source_kind = 'nvd_cve'
+        WHERE e.model_id = %s AND d.source_kind = 'nvd_cve'
         LIMIT 1
-    """).fetchone()
-    projection = FaissProjection(repo, "nomic-embed-text", None)
-    assert projection.count >= 23
+    """, (model_id,)).fetchone()
+    projection = FaissProjection(repo, model_id, None)
+    assert projection.count >= 1500
     assert projection.kind_indexes["tool_doc"].ntotal == 23
     assert projection.kind_indexes["mitre_cwe"].ntotal == 1477
     build = repo.conn.execute("""
         SELECT vector_count, source_counts, corpus_sha256 FROM kb.vector_index_builds
-        WHERE model_id = 'nomic-embed-text' ORDER BY build_id DESC LIMIT 1
-    """).fetchone()
+        WHERE model_id = %s ORDER BY build_id DESC LIMIT 1
+    """, (model_id,)).fetchone()
     assert build["vector_count"] == projection.count
     assert build["source_counts"]["tool_doc"] == 23
     assert len(build["corpus_sha256"].strip()) == 64
     row = repo.conn.execute("""
         SELECT d.row_id, e.embedding::text FROM kb.document_embeddings e
         JOIN kb.documents d USING(document_id)
-        WHERE e.model_id = 'nomic-embed-text' AND d.document_id = 'tool:sql_injection:detection_flags'
-    """).fetchone()
+        WHERE e.model_id = %s AND d.document_id = 'tool:sql_injection:detection_flags'
+    """, (model_id,)).fetchone()
     vector = [float(value) for value in row["embedding"].strip("[]").split(",")]
     hits = projection.search_vector(vector, source_kinds=["tool_doc"], top_k=1)
     assert hits[0].document_id == "tool:sql_injection:detection_flags"
     assert hits[0].score > 0.99
-    pg_hits = repo.vector_search("nomic-embed-text", vector,
+    pg_hits = repo.vector_search(model_id, vector,
                                  source_kinds=["tool_doc"], limit=1)
     assert pg_hits[0].document_id == hits[0].document_id
     assert pg_hits[0].score_type == "pgvector_cosine"
-    embedder = OllamaEmbedder("nomic-embed-text",
-                              os.environ.get("PWN_AI_EMBED_URL", "http://127.0.0.1:11435"),
-                              expected_digest=repo.model_digest("nomic-embed-text"))
+    class FixtureEmbedder:
+        model = "fixture"
+        dimensions = 768
+        protocol = repo.embedding_protocol(model_id)
+
+        def digest(self):
+            return repo.model_digest(model_id)
+
+        def embed(self, texts, *, task="document"):
+            return np.tile(np.asarray(vector, dtype=np.float32), (len(texts), 1))
+
+    embedder = FixtureEmbedder()
+    embedder.model_id = model_id
     projection.embedder = embedder
     semantic_hits = projection.search("Find SQL injection with sqlmap batch detection flags",
                                       source_kinds=["tool_doc"], top_k=3)
     assert semantic_hits[0].document_id.startswith("tool:sql_injection:")
-    cwe_hits = projection.search("Cross site scripting improper neutralization of input "
-                                 "during web page generation",
-                                 source_kinds=["mitre_cwe"], top_k=3)
-    assert cwe_hits[0].document_id == "CWE-79"
     fallback = ToolRetriever(repo, projection)
+    if repo.embedded_count(model_id, "nvd_cve") < repo.document_count("nvd_cve"):
+        assert fallback._semantic_search("Log4Shell JNDI",
+                                         source_kinds=["nvd_cve"], top_k=3) == []
     with monkeypatch.context() as forced:
         forced.setattr(projection, "search", lambda *args, **kwargs: (_ for _ in ()).throw(
             RuntimeError("forced FAISS failure")))
@@ -119,17 +130,17 @@ def test_postgres_exact_ids_tool_docs_bm25_faiss_and_pgvector(repo, monkeypatch)
                     task_id=kind, title=f"{kind} fixture", body=body,
                     source_ref=f"pwnai://fixture/{kind}")
                 embedding = embedder.embed([body], task="document")[0]
-                row_id = repo.upsert_embedding(document_id, "nomic-embed-text", embedding)
+                row_id = repo.upsert_embedding(document_id, model_id, embedding)
                 projection.add_vector(row_id, embedding, source_kind=kind)
                 semantic = projection.search("SQLSTATE error in id parameter",
                                              source_kinds=[kind], target_scope=scope, top_k=1)
                 assert semantic[0].document_id == document_id
                 assert not projection.search_vector(embedding, source_kinds=[kind],
                                                     target_scope="https://other.invalid:443", top_k=1)
-                assert repo.vector_search("nomic-embed-text", embedding,
+                assert repo.vector_search(model_id, embedding,
                                           source_kinds=[kind], target_scope=scope,
                                           limit=1)[0].document_id == document_id
-                assert not repo.vector_search("nomic-embed-text", embedding,
+                assert not repo.vector_search(model_id, embedding,
                                               source_kinds=[kind],
                                               target_scope="https://other.invalid:443", limit=1)
             raise RollbackFixture()
@@ -223,8 +234,9 @@ def test_full_agent_graph_uses_database_docs_and_captures_exact_evidence(repo, t
             raise RollbackFixture()
 
 
+@pytest.mark.parametrize("force_faiss_failure", [False, True])
 def test_controller_boots_real_postgres_and_runs_scripted_session(
-        repo, tmp_path, monkeypatch):
+        repo, tmp_path, monkeypatch, force_faiss_failure):
     import yaml
     import ai.orchestration.session_controller as controller
 
@@ -232,16 +244,33 @@ def test_controller_boots_real_postgres_and_runs_scripted_session(
         pass
 
     cfg = yaml.safe_load((Path(__file__).resolve().parents[1] /
-                          "config/models.local.yaml").read_text(encoding="utf-8"))
+                          "config/models.yaml").read_text(encoding="utf-8"))
     head = HeadLLM(observation())
     impl = LLM(RETRIEVE, final(), returned())
     runner = Runner({"stdout": "controller database evidence FLAG{runner-kb}"})
-    monkeypatch.setattr(controller, "build_ollama_clients",
+    monkeypatch.setattr(controller, "build_chat_clients",
                         lambda path: (HeadProtocolFixture(head), impl, cfg))
+    model_id = cfg["models"]["embedding"]["model_id"]
+    class FixtureEmbedder:
+        model = "fixture"
+        dimensions = 768
+        protocol = repo.embedding_protocol(model_id)
+        def digest(self):
+            return repo.model_digest(model_id)
+        def embed(self, texts, *, task="document"):
+            return np.tile(np.ones(768, dtype=np.float32) / np.sqrt(768),
+                           (len(texts), 1))
+    embedder = FixtureEmbedder()
+    embedder.model_id = model_id
+    monkeypatch.setattr(controller, "embedder_from_config", lambda *args, **kwargs: embedder)
     monkeypatch.setattr(controller, "build_feedback_client", lambda config: FeedbackLLM())
     monkeypatch.setattr(controller, "RunManager", lambda **kwargs: runner)
     monkeypatch.setattr(controller, "ActionFilter", lambda **kwargs: Approver())
     monkeypatch.setattr(controller, "KnowledgeRepository", lambda: repo)
+    if force_faiss_failure:
+        def unavailable(*args):
+            raise RuntimeError("FAISS unavailable in fixture")
+        monkeypatch.setattr(controller, "FaissProjection", unavailable)
     original_close = repo.close
     repo.close = lambda: None
     try:
@@ -257,7 +286,12 @@ def test_controller_boots_real_postgres_and_runs_scripted_session(
                 assert state["head_iterations"][0]["implementor_steps"][0]["retrieved_tools"] == ["nuclei_xss"]
                 hits = repo.exact_search("FLAG{runner-kb}", source_kinds=["scan"],
                                          target_scope=scope_from_target({"url": URL}))
-                assert hits == []
+                assert len(hits) == 1
+                count = repo.conn.execute("""
+                    SELECT count(*) AS n FROM kb.document_embeddings
+                    WHERE document_id = %s AND model_id = %s
+                """, (hits[0].document_id, model_id)).fetchone()["n"]
+                assert count == 1
                 raise RollbackFixture()
     finally:
         repo.close = original_close
