@@ -53,10 +53,14 @@ ignored repo-root `.env`:
 ```env
 PWN_AI_KB_DSN=postgresql://pwnai_runtime:YOUR_PASSWORD@127.0.0.1:5432/pwnai_knowledgebase
 PWN_AI_KB_WSL_DISTRO=Debian13-WSL1
+DEEPSEEK_API_KEY=YOUR_DEEPSEEK_KEY
 COHERE_API_KEY=YOUR_COHERE_KEY
 # Optional for Z.AI chat roles when the account has a balance:
 Z_AI_API_KEY=YOUR_Z_AI_KEY
 ```
+
+DeepSeek supplies the runner's chat models but does not expose an embedding
+endpoint; its key cannot be used for this backfill.
 
 The configured embedding model is `cohere-embed-v5.0-pro-768`. Backfill
 missing vectors in resumable batches after migration 007:

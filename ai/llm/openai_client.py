@@ -81,19 +81,27 @@ class OpenAIChatClient:
     """Small role client with the invoke/stream interface used by the agents."""
 
     def __init__(self, *, model: str, base_url: str, api_key: str,
-                 temperature: float, max_tokens: int, timeout: float = 120):
+                 temperature: float, max_tokens: int, timeout: float = 120,
+                 reasoning_effort: str | None = None):
         if not model or max_tokens < 1:
             raise ValueError("Chat model and positive max_tokens are required")
+        if reasoning_effort is not None and reasoning_effort not in {"none", "low", "high", "max"}:
+            raise ValueError("Unsupported reasoning_effort")
         self.model = model
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self.reasoning_effort = reasoning_effort
         self.client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout,
                              max_retries=2)
 
     def _request(self, messages: Sequence[Any], *, stream: bool) -> Any:
+        kwargs: dict[str, Any] = {}
+        if self.reasoning_effort is not None:
+            kwargs["reasoning_effort"] = self.reasoning_effort
         return self.client.chat.completions.create(
             model=self.model, messages=_openai_messages(messages),
-            temperature=self.temperature, max_tokens=self.max_tokens, stream=stream)
+            temperature=self.temperature, max_tokens=self.max_tokens, stream=stream,
+            **kwargs)
 
     def invoke(self, messages: Sequence[Any], **_: Any) -> TextResponse:
         response = self._request(messages, stream=False)
@@ -149,6 +157,7 @@ def _build_model_client(cfg: Mapping[str, Any], role: str) -> OpenAIChatClient:
         temperature=float(model_cfg.get("temperature", 0.2)),
         max_tokens=int(model_cfg.get("max_tokens", 4096)),
         timeout=float(model_cfg.get("timeout_seconds", 120)),
+        reasoning_effort=model_cfg.get("reasoning_effort"),
     )
 
 

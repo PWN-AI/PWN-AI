@@ -1,6 +1,9 @@
 # All chat roles use OpenAI-compatible Chat Completions endpoints.
 # Set API keys in the ignored project .env file or the process environment.
 providers:
+  deepseek:
+    base_url: "https://api.deepseek.com"
+    api_key_env: "DEEPSEEK_API_KEY"
   cohere:
     base_url: "https://api.cohere.ai/compatibility/v1"
     api_key_env: "COHERE_API_KEY"
@@ -12,18 +15,21 @@ providers:
 
 models:
   head:
-    provider: "cohere"
-    model: "command-a-03-2025"
+    provider: "deepseek"
+    model: "deepseek-flash"
+    reasoning_effort: "none"
     temperature: 0.2
     max_tokens: 4096
   implementor:
-    provider: "cohere"
-    model: "command-a-03-2025"
+    provider: "deepseek"
+    model: "deepseek-flash"
+    reasoning_effort: "none"
     temperature: 0.1
     max_tokens: 4096
   feedback:
-    provider: "cohere"
-    model: "command-a-03-2025"
+    provider: "deepseek"
+    model: "deepseek-flash"
+    reasoning_effort: "none"
     temperature: 0.1
     max_tokens: 2048
   embedding:

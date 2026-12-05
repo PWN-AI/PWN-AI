@@ -8,6 +8,19 @@ execution flow. The retriever de-duplicates results across its existing
 routes; point-5 RRF/boosted fusion, reranking and later components remain
 outside this migration.
 
+## Acceptance state (2026-12-06)
+
+The head, implementor and feedback roles now use DeepSeek's
+OpenAI-compatible `deepseek-flash` chat API. A live local-fixture run retrieved
+tool parameters from PostgreSQL, executed the documented sqlmap action, and
+produced model feedback. DeepSeek's `/embeddings` endpoint returned HTTP 404,
+so it cannot replace the separate Cohere embedding provider. The database
+currently has vectors for all 23 tool chunks, all 1,477 CWE entities, and
+5,280 of 260,986 CVEs. CVE semantic search remains gated until the remaining
+vectors are backfilled with a production-capacity embedding key and
+`verify_embeddings.sql` passes. Exact ID and BM25 retrieval remain available
+for the full CVE corpus.
+
 ## 1. Canonical database and access
 
 Use PostgreSQL for NVD/CWE text, all 23 tool chunks, scans/evidence,

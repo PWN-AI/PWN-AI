@@ -77,12 +77,17 @@ Choose an OpenAI-compatible chat provider per role in the config:
 ```yaml
 models:
   head:
-    provider: "cohere"      # or "z_ai" with an active Z.AI account
+    provider: "deepseek"
+    model: "deepseek-flash"
+    reasoning_effort: "none"
   implementor:
-    provider: "cohere"
+    provider: "deepseek"
+    model: "deepseek-flash"
+    reasoning_effort: "none"
   feedback:
-    provider: "cohere"
-    model: "command-a-03-2025"
+    provider: "deepseek"
+    model: "deepseek-flash"
+    reasoning_effort: "none"
     temperature: 0.1
   embedding:
     provider: "cohere"
@@ -101,20 +106,24 @@ API credentials can be supplied as environment variables:
 
 ```bash
 # PowerShell
-$env:COHERE_API_KEY = "your_key_here"
+$env:DEEPSEEK_API_KEY = "your_key_here"
 ```
 
 Or put it in repo-root `.env` (auto-loaded at startup):
 
 ```env
-COHERE_API_KEY=your_key_here
+DEEPSEEK_API_KEY=your_key_here
+COHERE_API_KEY=your_embedding_key_here
 Z_AI_API_KEY=optional_key_here
 PWN_AI_KB_DSN=postgresql://pwnai_runtime:PASSWORD@127.0.0.1:5432/pwnai_knowledgebase
 ```
 
-The checked-in chat roles use Cohere's OpenAI-compatible endpoint. The
-embedding role uses Cohere's task-aware v2 embedding endpoint so document and
-query vectors use the matching search modes.
+The checked-in chat roles use DeepSeek's OpenAI-compatible endpoint. DeepSeek
+does not provide an embeddings API, so the embedding role continues to use
+Cohere's task-aware v2 endpoint. Document and query vectors use matching
+search modes. DeepSeek enables thinking mode by default; setting
+`reasoning_effort: "none"` keeps these bounded agent outputs within their
+token limits.
 
 ## Notes
 

@@ -116,6 +116,10 @@ def test_live_autonomous_runner_retrieves_database_tool_parameters(tmp_path, mon
                     assert any("sql_injection" in step.get("retrieved_tools", [])
                                for iteration in state.get("head_iterations", [])
                                for step in iteration.get("implementor_steps", []))
+                    assert state["objective_feedback"]
+                    assert "feedback unavailable" not in state["objective_feedback"][0]["summary"].lower()
+                    assert all(item["source"] == "model" for item in state["attempt_reflections"])
+                    assert state["session_reflection"]["source"] == "model"
                     assert state.get("report_path")
                     raise RollbackFixture()
         finally:

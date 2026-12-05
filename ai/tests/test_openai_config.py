@@ -56,6 +56,7 @@ def test_chat_roles_send_openai_compatible_messages(tmp_path: Path, monkeypatch)
     cfg = _config()
     cfg["models"]["implementor"]["provider"] = "cohere"
     cfg["models"]["head"]["max_tokens"] = 123
+    cfg["models"]["head"]["reasoning_effort"] = "none"
     path = tmp_path / "models.yaml"
     path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     monkeypatch.setenv("COHERE_API_KEY", "fixture-key")
@@ -83,7 +84,9 @@ def test_chat_roles_send_openai_compatible_messages(tmp_path: Path, monkeypatch)
     assert calls[0]["messages"] == [
         {"role": "system", "content": "system"}, {"role": "user", "content": "user"}]
     assert calls[0]["max_tokens"] == 123
+    assert calls[0]["reasoning_effort"] == "none"
     assert calls[1]["model"] == "glm-5.4"
+    assert "reasoning_effort" not in calls[1]
 
 
 def test_task_aware_embedding_contract_and_runtime_rate_limit(monkeypatch):
