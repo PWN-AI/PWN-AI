@@ -177,7 +177,14 @@ def load_cwe(conn: psycopg.Connection, archive_path: Path) -> None:
                                           link.attrib.get("Nature") or link.tag.split("}")[-1],
                                           int(link.attrib.get("View_ID", "0")), link.attrib.get("Ordinal")))
             document_id = f"CWE-{cwe_id}"
-            body = f"{document_id}: {name}\n{summary}\n{extended}".strip()
+            aliases_node = child(node, "Alternate_Terms")
+            aliases = [term for item in (aliases_node or [])
+                       if (term := text_of(child(item, "Term")))]
+            body = "\n".join(part for part in (
+                f"{document_id}: {name}",
+                "Alternate terms: " + ", ".join(aliases) if aliases else "",
+                summary, extended,
+            ) if part)
             body_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
             documents.append((document_id, "mitre_cwe", document_id, None, name, body,
                               f"https://cwe.mitre.org/data/definitions/{cwe_id}.html",

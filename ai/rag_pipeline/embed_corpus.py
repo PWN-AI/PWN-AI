@@ -1,4 +1,4 @@
-"""Resumable PostgreSQL pgvector backfill using task-aware remote embeddings.
+"""Resumable PostgreSQL pgvector backfill using task-aware embeddings.
 
 PostgreSQL remains authoritative; the runner rebuilds its FAISS index from
 these rows. Re-running the command only embeds missing or changed documents.
@@ -28,7 +28,7 @@ def _check_model(conn: psycopg.Connection, embedder: EmbeddingClient) -> None:
         FROM kb.embedding_models WHERE model_id = %s
     """, (embedder.model_id,)).fetchone()
     if row is None:
-        raise LookupError("Register the remote embedding model with migration 007 first")
+        raise LookupError("Register the configured embedding model before backfill")
     if (int(row[0]) != embedder.dimensions or row[1] != fingerprint
             or row[2] != embedder.protocol):
         raise ValueError("Registered embedding contract differs from configuration")
@@ -38,7 +38,8 @@ def _check_model(conn: psycopg.Connection, embedder: EmbeddingClient) -> None:
 def backfill(conn: psycopg.Connection, embedder: EmbeddingClient,
              *, source_kinds: tuple[str, ...], batch_size: int = 96,
              workers: int = 1, max_documents: int | None = None) -> int:
-    if (not 1 <= batch_size <= 96 or not 1 <= workers <= 16
+    if (not 1 <= batch_size <= getattr(embedder, "batch_size_limit", 96)
+            or not 1 <= workers <= getattr(embedder, "max_workers", 16)
             or not source_kinds or not set(source_kinds).issubset(SOURCE_KINDS)):
         raise ValueError("Invalid batch size, worker count or source kind")
     _check_model(conn, embedder)

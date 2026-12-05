@@ -1,6 +1,8 @@
 # All chat roles use OpenAI-compatible Chat Completions endpoints.
 # Set API keys in the ignored project .env file or the process environment.
 providers:
+  nomic_local:
+    model_dir_env: "PWN_AI_NOMIC_MODEL_DIR"
   deepseek:
     base_url: "https://api.deepseek.com"
     api_key_env: "DEEPSEEK_API_KEY"
@@ -33,11 +35,17 @@ models:
     temperature: 0.1
     max_tokens: 2048
   embedding:
-    provider: "cohere"
-    model: "embed-v5.0-pro"
-    model_id: "cohere-embed-v5.0-pro-768"
+    provider: "nomic_local"
+    model: "nomic-embed-text-v1.5"
+    model_id: "nomic-embed-text-v1.5-fp16-768"
     dimensions: 768
-    api_style: "cohere_v2"
+    api_style: "nomic_onnx"
+    revision: "e9b6763023c676ca8431644204f50c2b100d9aab"
+    weights_sha256: "cf5b5a86edb00f895561803cfc04729090a958340b8ca2ad76c143f565f6bb04"
+    tokenizer_sha256: "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+    max_sequence_tokens: 4096
+    batch_tokens: 8192
+    device: "cuda"
 
 runtime:
   max_tasks: 12

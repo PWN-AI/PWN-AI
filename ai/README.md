@@ -90,11 +90,11 @@ models:
     reasoning_effort: "none"
     temperature: 0.1
   embedding:
-    provider: "cohere"
-    model: "embed-v5.0-pro"
-    model_id: "cohere-embed-v5.0-pro-768"
+    provider: "nomic_local"
+    model: "nomic-embed-text-v1.5"
+    model_id: "nomic-embed-text-v1.5-fp16-768"
     dimensions: 768
-    api_style: "cohere_v2"
+    api_style: "nomic_onnx"
 ```
 
 `models.feedback` can override model, provider, temperature and token limit.
@@ -113,15 +113,16 @@ Or put it in repo-root `.env` (auto-loaded at startup):
 
 ```env
 DEEPSEEK_API_KEY=your_key_here
-COHERE_API_KEY=your_embedding_key_here
 Z_AI_API_KEY=optional_key_here
 PWN_AI_KB_DSN=postgresql://pwnai_runtime:PASSWORD@127.0.0.1:5432/pwnai_knowledgebase
+PWN_AI_NOMIC_MODEL_DIR=D:\PWN-AI-Models\nomic-embed-text-v1.5-e9b6763
 ```
 
-The checked-in chat roles use DeepSeek's OpenAI-compatible endpoint. DeepSeek
-does not provide an embeddings API, so the embedding role continues to use
-Cohere's task-aware v2 endpoint. Document and query vectors use matching
-search modes. DeepSeek enables thinking mode by default; setting
+The checked-in chat roles use DeepSeek's OpenAI-compatible endpoint. The
+embedding role runs the pinned Nomic FP16 ONNX model locally, without Ollama,
+and stores vectors only in PostgreSQL. It uses `search_document:` for stored
+text and `search_query:` for retrieval. The model files stay outside Git.
+DeepSeek enables thinking mode by default; setting
 `reasoning_effort: "none"` keeps these bounded agent outputs within their
 token limits.
 

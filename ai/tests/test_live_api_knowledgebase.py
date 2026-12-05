@@ -10,11 +10,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
 import pytest
+import numpy as np
 
 from ai.config.env_loader import load_project_env
 from ai.execution.run_manager import RunManager
 from ai.llm.openai_client import load_model_config
 from ai.rag_pipeline.repository import KnowledgeRepository
+from ai.rag_pipeline.retriever import ToolRetriever
 from ai.rag_pipeline.semantic import FaissProjection, embedder_from_config
 from ai.tests.test_planner_adaptive import Approver
 
@@ -51,15 +53,64 @@ def test_live_semantic_tool_and_cwe_search():
     cfg = load_model_config(Path(__file__).resolve().parents[1] / "config/models.yaml")
     model_id = cfg["models"]["embedding"]["model_id"]
     with KnowledgeRepository() as repo:
+        assert repo.embedded_count(model_id, "nvd_cve") == repo.document_count("nvd_cve")
         embedder = embedder_from_config(cfg, expected_digest=repo.model_digest(model_id))
         projection = FaissProjection(repo, model_id, embedder)
         tool_hits = projection.search("sqlmap flag to select the id parameter",
                                       source_kinds=["tool_doc"], top_k=3)
         cwe_hits = projection.search("cross-site scripting when untrusted data is rendered as HTML",
                                      source_kinds=["mitre_cwe"], top_k=3)
-        assert tool_hits[0].document_id == "tool:sql_injection:detection_flags"
-        assert any(hit.source_id in {"CWE-79", "CWE-80"} for hit in cwe_hits)
+        cve_hits = projection.search("Apache Log4j2 JNDI lookup remote code execution vulnerability",
+                                     source_kinds=["nvd_cve"], top_k=10)
+        assert any(hit.document_id == "tool:sql_injection:targeting_flags"
+                   for hit in tool_hits)
+        assert cwe_hits[0].source_id == "CWE-79"
+        assert any(hit.source_id == "CVE-2021-44228" for hit in cve_hits)
         assert repo.exact_search("CVE-2021-44228")[0].source_id == "CVE-2021-44228"
+
+        class RollbackFixture(Exception):
+            pass
+
+        scope = "https://local-retrieval-fixture.invalid:443"
+        with pytest.raises(RollbackFixture):
+            with repo.conn.transaction():
+                for kind in ("scan", "evidence"):
+                    body = f"Observed SQLSTATE syntax error in id parameter ({kind})"
+                    document_id = repo.add_runtime_document(
+                        kind=kind, session_id="nomic-live-fixture", target_scope=scope,
+                        task_id=kind, title=f"{kind} fixture", body=body,
+                        source_ref=f"pwnai://fixture/{kind}")
+                    vector = embedder.embed([body], task="document")[0]
+                    row_id = repo.upsert_embedding(document_id, model_id, vector)
+                    projection.add_vector(row_id, vector, source_kind=kind)
+                    hits = projection.search("SQLSTATE error in the id parameter",
+                                             source_kinds=[kind], target_scope=scope, top_k=1)
+                    assert hits[0].document_id == document_id
+                    assert not projection.search_vector(vector, source_kinds=[kind],
+                                                        target_scope="https://other.invalid:443", top_k=1)
+                    retrieved = ToolRetriever(repo, projection, target_scope=scope).retrieve_knowledge_result(
+                        "SQLSTATE error in the id parameter", source_kinds=[kind])
+                    assert body in retrieved.text and retrieved.tools == ()
+                raise RollbackFixture()
+
+
+@pytest.mark.skipif(os.environ.get("PWN_AI_RUN_LIVE_MODEL_TEST") != "1",
+                    reason="opt-in local Nomic model test")
+def test_live_nomic_encoder_handles_long_odd_length_input():
+    load_project_env(Path(__file__).resolve().parents[2])
+    cfg = load_model_config(Path(__file__).resolve().parents[1] / "config/models.yaml")
+    embedder = embedder_from_config(cfg)
+    words = ["injection"] * 2100
+    while True:
+        text = " ".join(words)
+        token_count = len(embedder.tokenizer.encode("search_query: " + text).ids)
+        if token_count > 2048 and token_count % 2:
+            break
+        words.append("injection")
+    vector = embedder.embed([text], task="query")
+    assert vector.shape == (1, 768)
+    assert np.isfinite(vector).all()
+    assert np.isclose(np.linalg.norm(vector[0]), 1)
 
 
 @pytest.mark.skipif(os.environ.get("PWN_AI_RUN_LIVE_MODEL_TEST") != "1",
@@ -113,6 +164,8 @@ def test_live_autonomous_runner_retrieves_database_tool_parameters(tmp_path, mon
                     assert runner.results and runner.results[0].returncode == 0
                     assert runner.results[0].success
                     assert "sqlmap" in str(runner.results[0].raw_output).lower()
+                    context = state.get("knowledgebase_context", "")
+                    assert "CVE-" in context or "CWE-" in context
                     assert any("sql_injection" in step.get("retrieved_tools", [])
                                for iteration in state.get("head_iterations", [])
                                for step in iteration.get("implementor_steps", []))

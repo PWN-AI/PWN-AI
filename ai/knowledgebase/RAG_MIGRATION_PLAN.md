@@ -13,13 +13,14 @@ outside this migration.
 The head, implementor and feedback roles now use DeepSeek's
 OpenAI-compatible `deepseek-flash` chat API. A live local-fixture run retrieved
 tool parameters from PostgreSQL, executed the documented sqlmap action, and
-produced model feedback. DeepSeek's `/embeddings` endpoint returned HTTP 404,
-so it cannot replace the separate Cohere embedding provider. The database
-currently has vectors for all 23 tool chunks, all 1,477 CWE entities, and
-5,280 of 260,986 CVEs. CVE semantic search remains gated until the remaining
-vectors are backfilled with a production-capacity embedding key and
-`verify_embeddings.sql` passes. Exact ID and BM25 retrieval remain available
-for the full CVE corpus.
+produced model feedback. DeepSeek's `/embeddings` endpoint returned HTTP 404;
+the pinned local Nomic v1.5 FP16 ONNX model now provides all embeddings.
+`verify_embeddings.sql` passes for all 23 tool chunks, all 1,477 CWE entities,
+and all 260,986 CVEs. The full 154-test suite, including live model and
+PostgreSQL cases, passed with one unrelated skip. Exact ID, BM25, FAISS and
+pgvector retrieval cover the complete imported corpus. MITRE alternate CWE
+names are included in search text, so a cross-site scripting query ranks
+CWE-79 first.
 
 ## 1. Canonical database and access
 
@@ -34,9 +35,11 @@ with `verify.sql`.
 
 ## 2. pgvector embedding management
 
-Pin `cohere-embed-v5.0-pro-768` at 768 dimensions and a configuration
-fingerprint for the endpoint, versioned model name and task protocol
-(`search_document` for documents, `search_query` for queries). Store normalized vectors in pgvector with
+Pin `nomic-embed-text-v1.5-fp16-768` at 768 dimensions and a fingerprint
+for the model revision, weight/tokenizer SHA-256 hashes, 4,096-token limit,
+task prefixes and mean-pooling protocol (`search_document:` for documents,
+`search_query:` for queries). The 274 MB FP16 ONNX model stays outside Git;
+only embedding inference is local. Store normalized vectors in pgvector with
 content-hash validation and reject dimension mismatches. Backfill missing
 NVD/CWE/tool vectors in resumable batches and embed new scans/evidence when
 captured. Provide exact pgvector cosine search for filtered subsets and as a
@@ -49,8 +52,8 @@ Build `IndexIDMap2(IndexFlatIP)` from database IDs/vectors at startup; fetch the
 authoritative text from PostgreSQL. Keep small in-memory source projections
 for tool docs, CWE, and runtime records to avoid full-CVE overfetch. Never
 load or save a FAISS file. If FAISS build or query execution fails, use the
-pgvector route. If the embedding API is unavailable, exact/BM25 still work and
-semantic unavailability is reported.
+pgvector route. The runner requires the pinned local encoder to start; direct
+PostgreSQL exact/BM25 queries remain available for recovery.
 
 ## 4. BM25 lexical search, exact lookup and runner wiring
 
@@ -77,7 +80,7 @@ a hard stop to execution.
 | `session_controller.py` | Load the DSN, verify 23 tool chunks and BM25 counts, build FAISS from pgvector, then close the connection after the graph. |
 | `react_agent.py` and `implementor/compiler.py` | Route the five retrieval actions to PostgreSQL; only returned tool-document identities authorize `execute_tool`. |
 | `langgraph_flow.py` and head working memory | Provide bounded source context and record actual run/evidence, without treating LLM prose as execution proof. |
-| `models.yaml`, `openai_client.py`, dependency lists | Configure API providers and keys, align the embedding model ID, and install psycopg. |
+| `models.yaml`, `openai_client.py`, `nomic.py`, dependency lists | Configure DeepSeek chat and pinned local Nomic embeddings; align the database model ID and install psycopg/ONNX Runtime. |
 | SQL migrations, source loader and tests | Keep source IDs, vector dimensions, BM25 statistics, exact literals and target scoping verifiable after refreshes. |
 
 ## Cutover risks and required checks
@@ -87,10 +90,12 @@ a hard stop to execution.
 | A partial or changed NVD/CWE feed | Import each source transactionally, record archive/content hashes and feed counts, and run `verify.sql` plus the checked-in manifest comparison. A failed import leaves the prior source version intact. |
 | Missing or reordered tool parameters | Compare all 23 database chunks and their `(tool_name, position)` order with the versioned seed; complete tool lookup is a hard pre-execution gate. |
 | Stale or mixed vectors | Pin the provider configuration fingerprint and document/query task protocol, invalidate changed document hashes, run the resumable backfill, then require zero missing public/tool vectors with `verify_embeddings.sql`. |
-| Trial API quota leaves partial CVE vectors | Withhold partial CVE vectors from semantic retrieval and use exact IDs plus BM25. The 260,986 CVEs need at least 2,719 calls at 96 inputs/call, beyond Cohere's published 1,000-call trial allowance. Resume backfill with a production key and require `verify_embeddings.sql` to pass before enabling CVE semantic retrieval. |
+| Partial CVE vectors | Withhold partial CVE vectors from semantic retrieval and use exact IDs plus BM25. Resume the local backfill after interruption and require `verify_embeddings.sql` to pass before enabling CVE semantic retrieval. |
+| Missing or changed model files | Verify the pinned download revision and file hashes before loading ONNX; compare the full encoder fingerprint with PostgreSQL on every runner start. Keep the model outside Git and require explicit CPU selection when CUDA is unavailable. |
+| Long ONNX inputs | Pad batches to a multiple of eight so the exported rotary-position graph handles sequences above 2,048 tokens; cap inputs at 4,096 tokens and check dimension, finiteness and normalization. |
 | Slow or incorrect candidate lookup | Use primary keys for CVE/CWE IDs, B-tree tool order, trigram literal lookup and BM25 for lexical candidates. Keep source-specific in-memory FAISS indexes for small collections and resolve every vector ID back to PostgreSQL. |
 | Cross-target prior-scan leakage | Store observed scans/evidence with a normalized target scope and filter exact, lexical and semantic candidates before returning text. Check isolation in the live database test. |
-| Database or embedding-model outage | Fail runner startup when PostgreSQL/tool docs/BM25 are unavailable. When only the embedding model is unavailable but the LLM roles still work, exact/BM25 remain usable and runtime text is retained for later embedding. |
+| Database or embedding-model outage | Fail runner startup when PostgreSQL, tool docs, BM25 or the pinned local encoder are unavailable; do not silently use a mismatched vector space. Exact/BM25 remain directly queryable in PostgreSQL for recovery. |
 | A missed old `ai/rag` reference or accidentally pushed data | Search imports/config/docs for old paths, verify the tracked Git tree has no old directory, feed archive, dump or FAISS file, then push only code and small migration inputs. |
 
 - Test source IDs, tool parameters, BM25, FAISS IDs, action gating, technical

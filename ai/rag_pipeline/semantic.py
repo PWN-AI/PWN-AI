@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import time
 from typing import Any, Mapping, Protocol, Sequence
 
@@ -98,8 +99,27 @@ class CohereEmbedder:
 
 def embedder_from_config(cfg: Mapping[str, Any],
                          expected_digest: str | None = None,
-                         bulk: bool = False) -> CohereEmbedder:
+                         bulk: bool = False) -> EmbeddingClient:
     model_cfg = resolve_model_config(cfg, "embedding")
+    if model_cfg.get("api_style") == "nomic_onnx":
+        provider = str(model_cfg.get("provider", ""))
+        provider_cfg = cfg.get("providers", {}).get(provider, {})
+        path_env = str(provider_cfg.get("model_dir_env", ""))
+        model_dir = os.environ.get(path_env, "") if path_env else ""
+        if not model_dir:
+            raise ValueError(f"Nomic embedding requires {path_env or 'model_dir_env'}")
+        from pathlib import Path
+        from ai.rag_pipeline.nomic import NomicOnnxEmbedder
+        return NomicOnnxEmbedder(
+            model_dir=Path(model_dir), model=str(model_cfg["model"]),
+            model_id=str(model_cfg["model_id"]), dimensions=int(model_cfg["dimensions"]),
+            revision=str(model_cfg["revision"]),
+            weights_sha256=str(model_cfg["weights_sha256"]),
+            tokenizer_sha256=str(model_cfg["tokenizer_sha256"]),
+            max_sequence_tokens=int(model_cfg.get("max_sequence_tokens", 4096)),
+            batch_tokens=int(model_cfg.get("batch_tokens", 8192)),
+            device=str(model_cfg.get("device", "cuda")),
+            expected_digest=expected_digest)
     connection = resolve_model_connection(cfg, "embedding")
     if model_cfg.get("api_style") != "cohere_v2":
         raise ValueError("The configured embedding provider must support task-aware search")

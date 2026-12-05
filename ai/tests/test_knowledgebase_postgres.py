@@ -33,7 +33,7 @@ def repo():
 
 
 def test_postgres_exact_ids_tool_docs_bm25_faiss_and_pgvector(repo, monkeypatch):
-    model_id = "cohere-embed-v5.0-pro-768"
+    model_id = "nomic-embed-text-v1.5-fp16-768"
     assert repo.require_ready() == 23
     assert repo.exact_search("CVE-2021-44228")[0].source_id == "CVE-2021-44228"
     assert repo.exact_search("CWE-79")[0].source_id == "CWE-79"

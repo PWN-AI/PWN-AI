@@ -36,6 +36,8 @@ psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/00
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/006_retrieval_observability.sql
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/007_remote_embedding.sql
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/008_retire_local_embeddings.sql
+psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/009_nomic_onnx_embedding.sql
+psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/010_cwe_alias_search_text.sql
 sudo -u postgres psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/migrations/004_runtime_grants.sql
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/verify.sql
 ```
@@ -44,7 +46,8 @@ psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/verify.sql
 imports in transactions and deletes temporary downloads. Rerun `003_bm25.sql`
 after any bulk source or tool-document refresh. New runtime scan/evidence
 records update BM25 statistics transactionally. The runner refuses stale
-statistics.
+statistics. Migration 010 adds MITRE's alternate CWE names to searchable
+documents and rebuilds BM25; it is safe to rerun after a source refresh.
 
 For Windows access, give the runtime role a password with the PostgreSQL
 interactive `\password pwnai_runtime` command, then set its DSN in the
@@ -54,42 +57,46 @@ ignored repo-root `.env`:
 PWN_AI_KB_DSN=postgresql://pwnai_runtime:YOUR_PASSWORD@127.0.0.1:5432/pwnai_knowledgebase
 PWN_AI_KB_WSL_DISTRO=Debian13-WSL1
 DEEPSEEK_API_KEY=YOUR_DEEPSEEK_KEY
-COHERE_API_KEY=YOUR_COHERE_KEY
+PWN_AI_NOMIC_MODEL_DIR=D:\PWN-AI-Models\nomic-embed-text-v1.5-e9b6763
 # Optional for Z.AI chat roles when the account has a balance:
 Z_AI_API_KEY=YOUR_Z_AI_KEY
 ```
 
-DeepSeek supplies the runner's chat models but does not expose an embedding
-endpoint; its key cannot be used for this backfill.
+DeepSeek supplies the runner's chat models. Nomic v1.5 runs locally for
+embeddings through ONNX Runtime; no Ollama service is used. Download the
+pinned 274 MB FP16 model to a directory outside Git, then set that directory
+as `PWN_AI_NOMIC_MODEL_DIR`. The downloader verifies each SHA-256 hash:
 
-The configured embedding model is `cohere-embed-v5.0-pro-768`. Backfill
-missing vectors in resumable batches after migration 007:
+```powershell
+.\.venv\Scripts\python.exe -m ai.knowledgebase.download_nomic --output-dir 'D:\PWN-AI-Models\nomic-embed-text-v1.5-e9b6763'
+```
+
+The configured model ID is `nomic-embed-text-v1.5-fp16-768`. The 768-dimensional
+vectors have a separate fingerprint from older Cohere/Nomic vectors. Backfill
+all missing or changed text in resumable batches after migrations 009–010:
 
 ```bash
-python -m ai.rag_pipeline.embed_corpus --source-kind tool_doc --source-kind mitre_cwe
-python -m ai.rag_pipeline.embed_corpus --source-kind nvd_cve --batch-size 96 --workers 4
+python -m ai.rag_pipeline.embed_corpus --batch-size 512 --workers 1
 ```
 
 Exact and BM25 retrieval cover all imported text before vector backfill
 finishes. The retriever excludes a partial CVE semantic index to avoid
 year-biased results. Full semantic CVE coverage requires the NVD backfill to
-complete. The observed Cohere trial key has a 100,000 token/minute limit, and
-the published trial allowance is 1,000 calls/month. At 96 documents/call,
-the 260,986 CVEs alone require at least 2,719 calls; use a production key to
-complete this backfill. The command is resumable after a key upgrade.
+complete. The command is resumable and includes tool, CWE, CVE, scan and
+evidence documents. The checked-in config selects CUDA for the RTX 5070 Ti;
+set `models.embedding.device: cpu` on hosts without a compatible GPU.
 After the backfill, run `verify_embeddings.sql` with `psql` to require current
-vectors for every NVD, CWE and tool document:
+vectors for every document:
 
 ```bash
 psql -d pwnai_knowledgebase -v ON_ERROR_STOP=1 -f ai/knowledgebase/verify_embeddings.sql
 ```
-The model registration stores a SHA-256 configuration fingerprint for the
-versioned endpoint, model name, dimension and task protocol. It is not a
-provider weight digest. Cohere uses `search_document` for stored text and
-`search_query` for queries. Query embedding refuses a changed fingerprint or
-protocol behind the same model ID. Register a new ID and regenerate vectors
-for an intentional model change. A legacy model's rows can be removed from
-`kb.document_embeddings` after full cutover without changing source text.
+The model registration pins the revision, verified weight/tokenizer hashes,
+sequence limit and prefix/pooling protocol. Stored text uses `search_document:`
+and queries use `search_query:`. Query embedding refuses a changed fingerprint
+behind the same model ID. Register a new ID and regenerate vectors for an
+intentional model change. Older model rows can be removed after full cutover
+without changing the source text.
 
 `PWN_AI_KB_WSL_DISTRO` is optional. On Windows it starts a dormant local WSL
 database if the first connection fails; leave it unset for other PostgreSQL
